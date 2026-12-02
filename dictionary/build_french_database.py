@@ -65,10 +65,13 @@ def main() -> None:
             normalized TEXT NOT NULL,
             word TEXT NOT NULL,
             frequency INTEGER NOT NULL DEFAULT 0,
+            word_length INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (normalized, word)
         );
         CREATE INDEX idx_french_words_normalized
             ON french_words(normalized, frequency DESC);
+        CREATE INDEX idx_french_words_length_frequency
+            ON french_words(word_length, frequency DESC);
         CREATE TABLE french_ngrams (
             context TEXT NOT NULL,
             next_word TEXT NOT NULL,
@@ -98,6 +101,7 @@ def main() -> None:
         "INSERT INTO french_ngrams(context, next_word, frequency) VALUES (?, ?, ?)",
         ngram_rows,
     )
+    database.execute("UPDATE french_words SET word_length = length(normalized)")
     database.commit()
     database.execute("VACUUM")
     database.close()
