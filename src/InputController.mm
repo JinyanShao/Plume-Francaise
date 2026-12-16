@@ -241,9 +241,12 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
 
     if (keyCode == KEY_ESC) {
         _swallowNextSpaceAfterPunctuation = NO;
-        // Only intercept Escape while composing or showing candidates; never swallow global
-        // Escape in editors/dialogs or overwrite an active document selection when idle.
-        if (!hasBufferedText && ![sharedCandidates isVisible]) {
+        // Only intercept Escape while actively composing text; never swallow global Escape in
+        // editors/dialogs or overwrite an active document selection when the buffer is empty.
+        if (!hasBufferedText) {
+            if ([sharedCandidates isVisible]) {
+                [sharedCandidates hide];
+            }
             return NO;
         }
         if (sender) {
