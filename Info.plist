@@ -38,6 +38,8 @@
 	<string>Copyright © 2026 Jinyan Shao</string>
 	<key>TICapsLockLanguageSwitchCapable</key>
 	<true/>
+	<key>TISIconIsTemplate</key>
+	<true/>
 	<key>TISIntendedLanguage</key>
 	<string>fr</string>
 	<key>tsInputMethodCharacterRepertoireKey</key>
@@ -45,6 +47,6 @@
 		<string>Latn</string>
 	</array>
 	<key>tsInputMethodIconFileKey</key>
-	<string>PlumeFrancaise.png</string>
+	<string>PlumeFrancaise.tiff</string>
 </dict>
 </plist>

@@ -11,6 +11,7 @@
 		0D2BFD8F194588F400DE18D9 /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0D2BFD8E194588F400DE18D9 /* Images.xcassets */; };
 		0DE74BFE1978EC6A00040F3C /* PlumeFrancaise.png in Resources */ = {isa = PBXBuildFile; fileRef = 0DE74BFD1978EC6A00040F3C /* PlumeFrancaise.png */; };
 		0DE74C001978F18E00040F3C /* PlumeFrancaise.icns in Resources */ = {isa = PBXBuildFile; fileRef = 0DE74BFF1978F18E00040F3C /* PlumeFrancaise.icns */; };
+		6A4652454652454E43480004 /* PlumeFrancaise.tiff in Resources */ = {isa = PBXBuildFile; fileRef = 6A4652454652454E43480003 /* PlumeFrancaise.tiff */; };
 		381CD8C622C60D610098764F /* WebServer.m in Sources */ = {isa = PBXBuildFile; fileRef = 381CD8C522C60D610098764F /* WebServer.m */; };
 		3833665922DD6F45004BA2D1 /* TestConversionEngine.mm in Sources */ = {isa = PBXBuildFile; fileRef = 3833665822DD6F45004BA2D1 /* TestConversionEngine.mm */; };
 		238BBD07DC1241EF872D2142 /* TestWebServer.mm in Sources */ = {isa = PBXBuildFile; fileRef = 96BA947927C644DFBA31C431 /* TestWebServer.mm */; };
@@ -43,6 +44,7 @@
 		0D2BFD8E194588F400DE18D9 /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = PlumeFrancaise/Images.xcassets; sourceTree = "<group>"; };
 		0DE74BFD1978EC6A00040F3C /* PlumeFrancaise.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = PlumeFrancaise.png; sourceTree = "<group>"; };
 		0DE74BFF1978F18E00040F3C /* PlumeFrancaise.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = PlumeFrancaise.icns; sourceTree = "<group>"; };
+		6A4652454652454E43480003 /* PlumeFrancaise.tiff */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = PlumeFrancaise.tiff; sourceTree = "<group>"; };
 		0F9B2D528219BB1952DEBE74 /* Pods-PlumeFrancaise.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-PlumeFrancaise.debug.xcconfig"; path = "Pods/Target Support Files/Pods-PlumeFrancaise/Pods-PlumeFrancaise.debug.xcconfig"; sourceTree = "<group>"; };
 		1058C7A1FEA54F0111CA2CBB /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = /System/Library/Frameworks/Cocoa.framework; sourceTree = "<absolute>"; };
 		29B97324FDCFA39411CA2CEA /* AppKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppKit.framework; path = /System/Library/Frameworks/AppKit.framework; sourceTree = "<absolute>"; };
@@ -206,6 +208,7 @@
 			children = (
 				0DE74BFF1978F18E00040F3C /* PlumeFrancaise.icns */,
 				0DE74BFD1978EC6A00040F3C /* PlumeFrancaise.png */,
+				6A4652454652454E43480003 /* PlumeFrancaise.tiff */,
 			);
 			name = images;
 			sourceTree = "<group>";
@@ -300,6 +303,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0DE74BFE1978EC6A00040F3C /* PlumeFrancaise.png in Resources */,
+				6A4652454652454E43480004 /* PlumeFrancaise.tiff in Resources */,
 				389468CB1F56A34A00EF1F5E /* web in Resources */,
 				6A4652454652454E43480002 /* french.sqlite3 in Resources */,
 				0D2BFD8F194588F400DE18D9 /* Images.xcassets in Resources */,

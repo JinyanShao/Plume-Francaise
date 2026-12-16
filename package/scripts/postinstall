@@ -24,6 +24,8 @@ if [ -n "${login_user}" ] && [ "${login_user}" != "root" ]; then
     sleep 0.5
     launchctl asuser "${login_uid}" sudo -u "${login_user}" \
         "${app_path}/Contents/MacOS/PlumeFrancaise" --install 2>/dev/null || true
+    launchctl asuser "${login_uid}" sudo -u "${login_user}" \
+        killall TextInputMenuAgent TextInputSwitcher 2>/dev/null || true
 fi
 
 logger -t PlumeFrancaise "Plume Française registered and activated successfully" 2>/dev/null || true

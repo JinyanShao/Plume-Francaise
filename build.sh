@@ -97,6 +97,7 @@ sed 's/\$(PRODUCT_BUNDLE_IDENTIFIER)/github.jinyanshao.inputmethod.PlumeFrancais
 
 cp "${SCRIPT_DIR}/PlumeFrancaise.icns" "${OUTPUT_APP}/Contents/Resources/"
 cp "${SCRIPT_DIR}/PlumeFrancaise.png" "${OUTPUT_APP}/Contents/Resources/"
+cp "${SCRIPT_DIR}/PlumeFrancaise.tiff" "${OUTPUT_APP}/Contents/Resources/"
 cp "${SCRIPT_DIR}/dictionary/french.sqlite3" "${OUTPUT_APP}/Contents/Resources/"
 ditto "${SCRIPT_DIR}/web" "${OUTPUT_APP}/Contents/Resources/web"
 
