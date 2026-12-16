@@ -23,25 +23,35 @@
         <p>Commencez à taper après avoir sélectionné Plume Française dans le menu de saisie. La fenêtre des candidats se met à jour au fur et à mesure.</p>
       </div>
       <ul class="usage-list">
-        <li><strong>&uarr; / &darr;</strong> — parcourir les candidats.</li>
-        <li><strong>1&ndash;9</strong> — choisir directement un candidat de la page actuelle.</li>
-        <li><strong>Espace</strong> — valider le candidat en surbrillance et insérer un espace à la suite.</li>
-        <li><strong>Retour</strong> — valider sans ajouter d'espace.</li>
-        <li><strong>Échap</strong> — annuler la composition en cours.</li>
-        <li>Taper <code>;</code>, <code>:</code>, <code>!</code> ou <code>?</code> après un mot le valide automatiquement avec l'espacement français.</li>
+        <li><strong>Espace</strong> — complète automatiquement les accents, élisions et accords reconnus (sans déformer les mots inconnus ou anglais), ou valide le candidat choisi.</li>
+        <li><strong>Retour</strong> — insère le texte exactement tel qu'il a été tapé (pratique pour l'anglais, le code ou les noms propres), ou valide sans espace un candidat parcouru aux flèches.</li>
+        <li><strong>&uarr; / &darr;</strong> et <strong>1&ndash;9</strong> — parcourir ou choisir directement un candidat de la page actuelle.</li>
+        <li><strong>Échap</strong> — annuler uniquement la composition en cours.</li>
+        <li>Taper <code>;</code>, <code>:</code>, <code>!</code> ou <code>?</code> après un mot applique automatiquement l'espacement typographique français (sans couper les URL ni les noms de fichiers).</li>
       </ul>
     </section>
 
     <section aria-labelledby="typing-title">
       <div>
-        <h2 id="typing-title">Saisie</h2>
-        <p>Choisissez comment se comportent les candidats validés pendant la frappe.</p>
+        <h2 id="typing-title">Saisie et clavier</h2>
+        <p>Choisissez la disposition physique de votre clavier et le comportement de la barre d'espace.</p>
       </div>
+      <label class="field-block">
+        <span>Disposition du clavier</span>
+        <select id="keyboardLayout">
+          <option value="us">QWERTY (US — recommandé pour taper sans accents)</option>
+          <option value="french">AZERTY (Français — Mac)</option>
+          <option value="french-pc">AZERTY (Français — PC)</option>
+          <option value="swiss-french">QWERTZ (Suisse)</option>
+          <option value="canadian-french">QWERTY (Canada)</option>
+          <option value="system">Clavier actuel du système</option>
+        </select>
+      </label>
       <label class="toggle">
         <input id="commitWordWithSpace" type="checkbox">
         <span>
           <strong>Valider le mot avec Espace</strong>
-          <small>Ajoute un espace après avoir validé le candidat actuel avec Espace.</small>
+          <small>Ajoute un espace après avoir validé le mot actuel avec Espace ou une touche 1–9.</small>
         </span>
       </label>
     </section>
@@ -51,7 +61,7 @@
         <h2 id="grammar-title">Grammaire</h2>
         <p>Les règles d'accord du français dépendent de votre propre genre lorsque vous êtes le sujet (par exemple <code>je suis allé</code> contre <code>je suis allée</code>). Cela ne change les suggestions que pour « je », « tu » et « on » dans les temps composés formés avec être — tout le reste n'est pas concerné.</p>
       </div>
-      <label>
+      <label class="field-block">
         <span>Votre genre, pour l'accord</span>
         <select id="genderAgreement">
           <option value="unspecified">Non précisé (formes masculines par défaut)</option>
@@ -95,7 +105,7 @@
     <section aria-labelledby="learning-title">
       <div>
         <h2 id="learning-title">Apprentissage personnel</h2>
-        <p>Plume Française retient les mots que vous choisissez le plus souvent pour une saisie donnée et les propose plus haut la prochaine fois, sans rien à configurer. Tout reste local sur ce Mac ; un mot n'est retenu qu'après avoir été choisi plusieurs fois pour la même saisie.</p>
+        <p>Plume Française retient uniquement les candidats que vous sélectionnez explicitement (aux flèches ou avec 1–9) au moins deux fois pour une même saisie, sans jamais mémoriser de frappes accidentelles.</p>
       </div>
       <div class="update-row">
         <button id="resetLearningButton" type="button">Réinitialiser l'apprentissage</button>

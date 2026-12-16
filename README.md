@@ -31,7 +31,7 @@ nous all    →  nous allons
 
 Plume Française requires macOS 13.5 or later.
 
-1. Download `Plume-Francaise-1.1.0.pkg` from the [Releases page](https://github.com/JinyanShao/Plume-Francaise/releases).
+1. Download `Plume-Francaise-1.2.0.pkg` from the [Releases page](https://github.com/JinyanShao/Plume-Francaise/releases).
 2. Open the package and follow the installer.
 3. Open **System Settings → Keyboard → Input Sources**.
 4. Add **Plume Française** under French if it is not already enabled.
@@ -43,15 +43,15 @@ A ZIP archive is also available for manual installation in `~/Library/Input Meth
 
 Start typing in any application after selecting Plume Française as the active input source. The candidate window updates as you type.
 
+- Press Space to auto-complete recognized French accents, elisions, and contextual forms (unknown or English words stay untouched) and insert a space.
+- Press Return to commit the literal text as typed (or commit an arrow-selected candidate without adding a space).
 - Press the up or down arrow to move through candidates.
 - Press a number from `1` to `9` to select a candidate on the current page.
-- Press Space to commit the current candidate and insert a space.
-- Press Return to commit without adding a space.
-- Press Escape to cancel the current composition.
+- Press Escape while composing to cancel the current word.
 
 French punctuation is formatted when committed. For example, typing `bonjour!` produces a narrow non-breaking space before the exclamation mark.
 
-Personal substitutions can be managed from the input method's preferences. Their keys are matched without regard to accents or capitalization.
+Personal substitutions, grammatical gender agreement, and physical keyboard layout (QWERTY US, French AZERTY, Swiss QWERTZ, Canadian QWERTY, or system layout) can be managed from the input menu or the preferences page.
 
 ## More Examples
 
@@ -99,7 +99,7 @@ The dictionary is a bundled SQLite database. Conjugation data is derived from Mo
 
 ## Building from Source
 
-You need macOS, Xcode, CocoaPods, and Git.
+You need macOS (Xcode or Apple Command Line Tools) and Git. CocoaPods is only required if `Pods/` is not present and you are building via Xcode.
 
 ```sh
 git clone https://github.com/JinyanShao/Plume-Francaise.git

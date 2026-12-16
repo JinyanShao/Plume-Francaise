@@ -9,24 +9,32 @@ OUTPUT_DIR="${OUTPUT_DIR:-${PROJECT_ROOT}/..}"
 VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${PROJECT_ROOT}/Info.plist")
 APP_NAME="Plume-Francaise.app"
 
+if [ -z "${DEVELOPER_DIR:-}" ] && [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+    export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+fi
+
 rm -rf "${BUILD_ROOT}"
 mkdir -p "${BUILD_ROOT}/root" "${OUTPUT_DIR}"
 
-xcodebuild \
-    -workspace "${PROJECT_ROOT}/PlumeFrancaise.xcworkspace" \
-    -scheme PlumeFrancaise \
-    -configuration Release \
-    -destination 'generic/platform=macOS' \
-    -derivedDataPath "${BUILD_ROOT}/DerivedData" \
-    'ARCHS=arm64 x86_64' \
-    ONLY_ACTIVE_ARCH=NO \
-    MACOSX_DEPLOYMENT_TARGET=13.5 \
-    CODE_SIGNING_ALLOWED=NO \
-    build
+if xcodebuild -version >/dev/null 2>&1; then
+    xcodebuild \
+        -workspace "${PROJECT_ROOT}/PlumeFrancaise.xcworkspace" \
+        -scheme PlumeFrancaise \
+        -configuration Release \
+        -destination 'generic/platform=macOS' \
+        -derivedDataPath "${BUILD_ROOT}/DerivedData" \
+        'ARCHS=arm64 x86_64' \
+        ONLY_ACTIVE_ARCH=NO \
+        MACOSX_DEPLOYMENT_TARGET=13.5 \
+        CODE_SIGNING_ALLOWED=NO \
+        build
 
-ditto \
-    "${BUILD_ROOT}/DerivedData/Build/Products/Release/PlumeFrancaise.app" \
-    "${BUILD_ROOT}/root/${APP_NAME}"
+    ditto \
+        "${BUILD_ROOT}/DerivedData/Build/Products/Release/PlumeFrancaise.app" \
+        "${BUILD_ROOT}/root/${APP_NAME}"
+else
+    ARCH_FLAGS="-arch arm64 -arch x86_64" bash "${PROJECT_ROOT}/build.sh" "${BUILD_ROOT}/root/${APP_NAME}"
+fi
 
 # Technical preview release chain: this app is ad-hoc signed and not notarized.
 # It is not a Developer ID signature.

@@ -15,11 +15,24 @@ extern NSUserDefaults *preference;
 
 @interface FakeInsertClient : NSObject
 @property(nonatomic, copy) NSString *insertedText;
+@property(nonatomic, copy) NSString *markedText;
+@property(nonatomic, copy) NSString *overriddenKeyboardLayout;
+@property(nonatomic) NSInteger insertCallCount;
 @end
 
 @implementation FakeInsertClient
 - (void)insertText:(id)aString replacementRange:(NSRange)replacementRange {
     self.insertedText = [aString isKindOfClass:[NSAttributedString class]] ? [(NSAttributedString *)aString string] : aString;
+    self.insertCallCount++;
+}
+- (void)insertText:(id)aString {
+    [self insertText:aString replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+}
+- (void)setMarkedText:(id)aString selectionRange:(NSRange)selectionRange replacementRange:(NSRange)replacementRange {
+    self.markedText = [aString isKindOfClass:[NSAttributedString class]] ? [(NSAttributedString *)aString string] : aString;
+}
+- (void)overrideKeyboardWithKeyboardNamed:(NSString *)keyboardUniqueName {
+    self.overriddenKeyboardLayout = keyboardUniqueName;
 }
 @end
 
@@ -40,8 +53,6 @@ extern NSUserDefaults *preference;
     self.preeditCallCount++;
 }
 
-// Overridden so testing the onboarding trigger doesn't actually open a real browser tab via
-// NSWorkspace.
 - (void)showIMEPreferences:(id)sender {
     self.onboardingShownCount++;
 }
@@ -64,6 +75,19 @@ extern NSUserDefaults *preference;
 
 @end
 
+static NSEvent *KeyDownEvent(NSString *chars, unsigned short keyCode) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                            location:NSZeroPoint
+                       modifierFlags:0
+                           timestamp:0
+                        windowNumber:0
+                             context:nil
+                          characters:chars
+         charactersIgnoringModifiers:chars
+                           isARepeat:NO
+                             keyCode:keyCode];
+}
+
 @interface TestConversionEngine : XCTestCase
 @property ConversionEngine *engine;
 @end
@@ -76,6 +100,8 @@ extern NSUserDefaults *preference;
 
 - (void)tearDown {
     [preference setObject:@"unspecified" forKey:@"genderAgreement"];
+    [preference setObject:@"us" forKey:@"keyboardLayout"];
+    [preference setBool:YES forKey:@"commitWordWithSpace"];
     [preference removeObjectForKey:@"hasShownOnboarding"];
 }
 
@@ -86,44 +112,85 @@ extern NSUserDefaults *preference;
     XCTAssertTrue([[self.engine getFrenchCandidates:@"hotel"] containsObject:@"hôtel"]);
 }
 
-- (void)testUppercaseAccentCandidate {
+- (void)testUppercaseAndAllCapsAccentCandidates {
     XCTAssertEqualObjects([self.engine getFrenchCandidates:@"Ecole"].firstObject, @"École");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"ECOLE"].firstObject, @"ÉCOLE");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"CA"].firstObject, @"ÇA");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"CETAIT"].firstObject, @"C’ÉTAIT");
 }
 
-- (void)testElisions {
+- (void)testProperNounsAndCompoundsResolveCleanly {
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"france"].firstObject, @"France");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"France"].firstObject, @"France");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"europe"].firstObject, @"Europe");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"quebec"].firstObject, @"Québec");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"chasles"].firstObject, @"Chasles");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"aujourdhui"].firstObject, @"aujourd’hui");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"peutetre"].firstObject, @"peut-être");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"c'"].firstObject, @"c’");
+}
+
+- (void)testElisionsRestoreAccentsAndRejectBogusConsonantSplits {
     XCTAssertEqualObjects([self.engine getFrenchCandidates:@"lhomme"].firstObject, @"l’homme");
     XCTAssertEqualObjects([self.engine getFrenchCandidates:@"jaime"].firstObject, @"j’aime");
     XCTAssertEqualObjects([self.engine getFrenchCandidates:@"quil"].firstObject, @"qu’il");
+
+    // Accented words after an elision must keep their French accents.
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"cetait"].firstObject, @"c’était");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"c'etait"].firstObject, @"c’était");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"lecole"].firstObject, @"l’école");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"l'ecole"].firstObject, @"l’école");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"detre"].firstObject, @"d’être");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"jespere"].firstObject, @"j’espère");
+
+    // Invalid consonant or low-frequency noise splits must never produce bogus elisions.
+    XCTAssertFalse([[self.engine getFrenchCandidates:@"ts"] containsObject:@"t’s"]);
+    XCTAssertFalse([[self.engine getFrenchCandidates:@"tion"] containsObject:@"t’ion"]);
+    XCTAssertFalse([[self.engine getFrenchCandidates:@"shi"] containsObject:@"s’hi"]);
+    XCTAssertFalse([[self.engine getFrenchCandidates:@"shou"] containsObject:@"s’hou"]);
 }
 
 - (void)testElisionsWorkWhenApostropheIsAlreadyTyped {
-    // The apostrophe key extends the composition instead of committing (see
-    // InputController), so the buffer can already contain it (e.g. "c’est") instead of
-    // being inferred purely from letters (e.g. "cest"). Both must resolve the same way.
-    // "c'est" itself isn't a dictionary word (only idioms like "c'est-à-dire" are), so this
-    // also confirms the elision beats that unrelated, far rarer prefix match.
     XCTAssertEqualObjects([self.engine getFrenchCandidates:@"c’est"].firstObject, @"c’est");
     XCTAssertTrue([[self.engine getFrenchCandidates:@"l’homme"] containsObject:@"l’homme"]);
     XCTAssertTrue([[self.engine getFrenchCandidates:@"qu’il"] containsObject:@"qu’il"]);
-
-    // A bare prefix + apostrophe with nothing typed after it yet shouldn't crash while
-    // looking for an elision - there's no word after it to look up.
     XCTAssertNoThrow([self.engine getFrenchCandidates:@"c’"]);
 }
 
 - (void)testCommonPrefixMatchBeatsRareElision {
-    // "o" is a real (if rare) word, so "m'o" is a technically valid elision - but "mon" is
-    // roughly 70x more frequent, and is what someone typing "mo" is almost certainly after.
-    // An elision being possible shouldn't automatically outrank a much more common plain word.
     XCTAssertEqualObjects([self.engine getFrenchCandidates:@"mo"].firstObject, @"mon");
 }
 
-- (void)testContextPrediction {
+- (void)testContextPredictionAndMultiLetterAccentedPrefix {
     NSArray *predictions = [self.engine predictFrenchWordsForContext:@"je suis" prefixFilter:@"h" maxResults:5];
     XCTAssertEqualObjects(predictions.firstObject, @"heureux");
 
-    NSArray *accented = [self.engine predictFrenchWordsForContext:@"je suis" prefixFilter:@"d" maxResults:5];
-    XCTAssertEqualObjects(accented.firstObject, @"désolé");
+    NSArray *accentedSingle = [self.engine predictFrenchWordsForContext:@"je suis" prefixFilter:@"d" maxResults:5];
+    XCTAssertEqualObjects(accentedSingle.firstObject, @"désolé");
+
+    // Multi-letter unaccented prefix "de" must still match accented "désolé" via next_word_normalized.
+    NSArray *accentedMulti = [self.engine predictFrenchWordsForContext:@"je suis" prefixFilter:@"de" maxResults:5];
+    XCTAssertEqualObjects(accentedMulti.firstObject, @"désolé");
+}
+
+- (void)testShortWordContextDisambiguatesHomographs {
+    // Standalone "a" defaults to preposition "à", whereas subject/existential contexts pick verb "a".
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"a"].firstObject, @"à");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"a" context:@"il" autoCommitDefault:NULL].firstObject, @"a");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"a" context:@"elle" autoCommitDefault:NULL].firstObject, @"a");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"a" context:@"il y" autoCommitDefault:NULL].firstObject, @"a");
+
+    // Other high-frequency French homograph disambiguations:
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"ou" context:@"d'" autoCommitDefault:NULL].firstObject, @"où");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"du" context:@"j'ai" autoCommitDefault:NULL].firstObject, @"dû");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"sur" context:@"bien" autoCommitDefault:NULL].firstObject, @"sûr");
+}
+
+- (void)testConsumedSubjectClauseDoesNotHijackSubsequentNouns {
+    // Once a preposition like "dans" follows "je suis", "je" no longer governs the upcoming word,
+    // so typing "trav" suggests noun prefixes ("travail") rather than 1st-person conjugated forms.
+    NSArray *candidates = [self.engine getFrenchCandidates:@"trav" context:@"je suis dans" autoCommitDefault:NULL];
+    XCTAssertEqualObjects(candidates.firstObject, @"travail");
 }
 
 - (void)testPredictionLimit {
@@ -179,16 +246,15 @@ extern NSUserDefaults *preference;
 }
 
 - (void)testAuxiliaryAlreadyTypedSuggestsBareParticiple {
-    // "je" then "suis" committed as two separate words (not "j'ai" typed as one elision) -
-    // the auxiliary is already sitting in the document, so the useful suggestion for "all"
-    // is just "allé", not the redundant "suis allé" the dictionary stores for this cell.
     NSArray *etreForms = [self.engine getFrenchConjugations:@"all" context:@"je suis" maxResults:8];
     XCTAssertEqualObjects(etreForms.firstObject, @"allé");
 
     NSArray *avoirForms = [self.engine getFrenchConjugations:@"mange" context:@"il a" maxResults:8];
     XCTAssertEqualObjects(avoirForms.firstObject, @"mangé");
 
-    // Without an auxiliary already typed, present tense still leads as before.
+    NSArray *negatedAuxForms = [self.engine getFrenchConjugations:@"mange" context:@"il n'a pas" maxResults:8];
+    XCTAssertEqualObjects(negatedAuxForms.firstObject, @"mangé");
+
     NSArray *plainForms = [self.engine getFrenchConjugations:@"all" context:@"je" maxResults:8];
     XCTAssertEqualObjects(plainForms.firstObject, @"vais");
 }
@@ -206,7 +272,6 @@ extern NSUserDefaults *preference;
     NSArray *onForms = [self.engine getFrenchConjugations:@"all" context:@"on" maxResults:8];
     XCTAssertTrue([onForms containsObject:@"est allée"]);
 
-    // The bare-participle path (auxiliary already typed separately) agrees too.
     NSArray *afterAuxiliary = [self.engine getFrenchConjugations:@"all" context:@"je suis" maxResults:8];
     XCTAssertEqualObjects(afterAuxiliary.firstObject, @"allée");
 }
@@ -214,18 +279,14 @@ extern NSUserDefaults *preference;
 - (void)testFeminineAgreementDoesNotAffectFixedGenderSubjectsOrAvoirOrSimpleTenses {
     [preference setObject:@"feminine" forKey:@"genderAgreement"];
 
-    // il/elle/nous/vous/ils/elles already carry the dictionary's built-in correct gender and
-    // must not get a second "e" appended on top of that.
     NSArray *elleForms = [self.engine getFrenchConjugations:@"all" context:@"elle" maxResults:8];
     XCTAssertTrue([elleForms containsObject:@"est allée"]);
     XCTAssertFalse([elleForms containsObject:@"est alléee"]);
 
-    // avoir-based compound tenses never agree with the subject at all.
     NSArray *avoirForms = [self.engine getFrenchConjugations:@"mange" context:@"je ai" maxResults:8];
     XCTAssertEqualObjects(avoirForms.firstObject, @"mangé");
     XCTAssertFalse([avoirForms containsObject:@"mangée"]);
 
-    // Simple tenses (no auxiliary) never vary by gender, preference or not.
     NSArray *presentForms = [self.engine getFrenchConjugations:@"all" context:@"je" maxResults:20];
     XCTAssertTrue([presentForms containsObject:@"vais"]);
     XCTAssertFalse([presentForms containsObject:@"vaise"]);
@@ -241,40 +302,29 @@ extern NSUserDefaults *preference;
 }
 
 - (void)testDirectObjectAgreementForElidedSingularPronoun {
-    // "je l'ai" - "l'" is le/la elided before the vowel-initial auxiliary, so the antecedent's
-    // gender can't be recovered from the text; both are offered instead of guessing. As with
-    // the auxiliary-already-typed path, the user types towards the lemma ("voir"), not the
-    // target form itself.
     NSArray *forms = [self.engine getFrenchConjugations:@"voi" context:@"je l’ai" maxResults:8];
     XCTAssertEqualObjects(forms.firstObject, @"vu");
     XCTAssertEqualObjects(forms[1], @"vue");
 }
 
 - (void)testDirectObjectAgreementForPluralPronoun {
-    // "les" reveals plural but not gender, so both plural forms are offered.
     NSArray *forms = [self.engine getFrenchConjugations:@"voi" context:@"je les ai" maxResults:8];
     XCTAssertEqualObjects(forms.firstObject, @"vus");
     XCTAssertEqualObjects(forms[1], @"vues");
 }
 
 - (void)testDirectObjectAgreementDoesNotApplyToIndirectObjectOrPlainAuxiliary {
-    // "lui" is an indirect object ("parler à quelqu'un") - never triggers participle
-    // agreement, so the auxiliary-already-typed path should still just offer the bare
-    // participle, with no agreed variants beside it.
     NSArray *indirectObjectForms = [self.engine getFrenchConjugations:@"parle" context:@"je lui ai" maxResults:8];
     XCTAssertEqualObjects(indirectObjectForms.firstObject, @"parlé");
     XCTAssertFalse([indirectObjectForms containsObject:@"parlée"]);
     XCTAssertFalse([indirectObjectForms containsObject:@"parlés"]);
 
-    // No direct object at all - same as before this feature existed.
     NSArray *plainForms = [self.engine getFrenchConjugations:@"mange" context:@"il a" maxResults:8];
     XCTAssertEqualObjects(plainForms.firstObject, @"mangé");
     XCTAssertFalse([plainForms containsObject:@"mangée"]);
 }
 
 - (void)testDirectObjectAgreementDoesNotApplyToEtreCompoundTenses {
-    // être-based compound tenses agree with the subject (see testFeminineAgreementApplies...),
-    // never with a preceding direct object, so this path must stay a no-op for them.
     NSArray *forms = [self.engine getFrenchConjugations:@"all" context:@"je suis" maxResults:8];
     XCTAssertEqualObjects(forms.firstObject, @"allé");
 }
@@ -360,6 +410,7 @@ extern NSUserDefaults *preference;
 - (void)testSpellingCorrections {
     XCTAssertTrue([[self.engine getFrenchSpellingCorrections:@"ecloe" maxResults:8] containsObject:@"école"]);
     XCTAssertTrue([[self.engine getFrenchSpellingCorrections:@"bonjoru" maxResults:8] containsObject:@"bonjour"]);
+    XCTAssertTrue([[self.engine getFrenchSpellingCorrections:@"pharamcie" maxResults:8] containsObject:@"pharmacie"]);
 }
 
 - (void)testCandidateMergeDeduplicatesEquivalentSpellings {
@@ -368,7 +419,7 @@ extern NSUserDefaults *preference;
         @[ @"allé", @"j’aime", @"École", @"cote", @"côte" ],
         @[ decomposedAlle, @"j'aime", @"école", @"allé" ],
     ]
-                                                    maxResults:20];
+                                                   maxResults:20];
     XCTAssertEqualObjects(merged, (@[ @"allé", @"j’aime", @"École", @"cote", @"côte" ]));
 }
 
@@ -377,7 +428,7 @@ extern NSUserDefaults *preference;
         @[ @"vais", @"allons" ],
         @[ @"allons", @"aller", @"allée" ],
     ]
-                                                    maxResults:3];
+                                                   maxResults:3];
     XCTAssertEqualObjects(merged, (@[ @"vais", @"allons", @"aller" ]));
 }
 
@@ -416,9 +467,6 @@ extern NSUserDefaults *preference;
 
     NSArray *candidates = [controller candidates:nil];
 
-    // "parle" (a "je"-conjugated form of parler) would win if context-based conjugation
-    // ranking kicked in on a single letter; "pas" is the actual most frequent French word
-    // starting with "p" and should lead once the prefix is this short.
     XCTAssertEqualObjects(candidates.firstObject, @"pas");
 }
 
@@ -430,10 +478,6 @@ extern NSUserDefaults *preference;
     NSArray *candidates = [controller candidates:nil];
     NSArray *withoutContext = [self.engine getFrenchCandidates:@"mo"];
 
-    // "meurs" (mourir is simply the highest-frequency verb matching "mo") would win if
-    // context-based conjugation ranking kicked in this early, even though the user was
-    // visibly typing towards something else entirely. With the override correctly held
-    // off, the result should match plain frequency-ranked candidates exactly.
     XCTAssertEqualObjects(candidates.firstObject, withoutContext.firstObject);
     XCTAssertNotEqualObjects(candidates.firstObject, @"meurs");
 }
@@ -442,20 +486,12 @@ extern NSUserDefaults *preference;
     XCTAssertEqualObjects([self.engine normalizeFrenchText:@"ÉCOLE"], @"ecole");
     XCTAssertEqualObjects([self.engine normalizeFrenchText:@"J’AIME"], @"j'aime");
     XCTAssertEqualObjects([self.engine normalizeFrenchText:@"J‘AIME"], @"j'aime");
+    XCTAssertEqualObjects([self.engine normalizeFrenchText:@"cœur"], @"coeur");
 }
 
 - (void)testEmptyKeyCharactersAreIgnored {
     TestInputController *controller = [[TestInputController alloc] init];
-    NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown
-                                      location:NSZeroPoint
-                                 modifierFlags:0
-                                     timestamp:0
-                                  windowNumber:0
-                                       context:nil
-                                    characters:@""
-                   charactersIgnoringModifiers:@""
-                                      isARepeat:NO
-                                        keyCode:0];
+    NSEvent *event = KeyDownEvent(@"", 0);
 
     XCTAssertFalse([controller onKeyEvent:event client:nil]);
 }
@@ -464,21 +500,95 @@ extern NSUserDefaults *preference;
     TestInputController *controller = [[TestInputController alloc] init];
     [controller setOriginalBuffer:@"c"];
 
-    NSEvent *apostrophe = [NSEvent keyEventWithType:NSEventTypeKeyDown
-                                            location:NSZeroPoint
-                                       modifierFlags:0
-                                           timestamp:0
-                                        windowNumber:0
-                                             context:nil
-                                          characters:@"'"
-                         charactersIgnoringModifiers:@"'"
-                                           isARepeat:NO
-                                             keyCode:39];
-
-    // Typing straight through an elision (e.g. "c" + "'" + "est") should keep composing,
-    // not commit "c'" to the document and force starting a new word from scratch.
-    XCTAssertTrue([controller onKeyEvent:apostrophe client:nil]);
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"'", 39) client:nil]);
     XCTAssertEqualObjects([controller originalBuffer], @"c’");
+}
+
+- (void)testHyphenExtendsCompositionInsteadOfCommitting {
+    TestInputController *controller = [[TestInputController alloc] init];
+    [controller setOriginalBuffer:@"peut"];
+
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"-", 27) client:nil]);
+    XCTAssertEqualObjects([controller originalBuffer], @"peut-");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"peut-etre"].firstObject, @"peut-être");
+}
+
+- (void)testDirectlyTypedAccentedLettersExtendComposition {
+    TestInputController *controller = [[TestInputController alloc] init];
+    FakeInsertClient *client = [[FakeInsertClient alloc] init];
+    [controller setOriginalBuffer:@"d"];
+
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"é", 19) client:client]);
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"j", 38) client:client]);
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"a", 0) client:client]);
+    XCTAssertEqualObjects([controller originalBuffer], @"déja");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"déja"].firstObject, @"déjà");
+
+    // Explicit accents typed by the user (e.g. "là" on AZERTY) must beat unaccented homographs.
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"là"].firstObject, @"là");
+}
+
+- (void)testPlanASpaceAutoConvertsFrenchMatchesButPreservesUnknownAndEnglishWords {
+    TestInputController *controller = [[TestInputController alloc] init];
+    FakeInsertClient *client = [[FakeInsertClient alloc] init];
+
+    // Exact accent match -> converted on Space.
+    [controller setOriginalBuffer:@"ecole"];
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@" ", 49) client:client]);
+    XCTAssertEqualObjects(client.insertedText, @"école ");
+
+    // Accented elision -> converted on Space.
+    [controller setOriginalBuffer:@"cetait"];
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@" ", 49) client:client]);
+    XCTAssertEqualObjects(client.insertedText, @"c’était ");
+
+    // Unknown / English words without exact French match -> preserved literally on Space!
+    for (NSString *rawWord in @[ @"yes", @"what", @"project", @"wo", @"Kubernetes" ]) {
+        [controller resetContext];
+        [controller setOriginalBuffer:rawWord];
+        // Simulate IMKCandidates auto-highlighting candidate[0] without user navigation.
+        NSArray *cands = [controller candidates:client];
+        if (cands.count > 0)
+            [controller candidateSelectionChanged:[[NSAttributedString alloc] initWithString:cands.firstObject]];
+        XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@" ", 49) client:client]);
+        XCTAssertEqualObjects(client.insertedText, [rawWord stringByAppendingString:@" "], @"word: %@", rawWord);
+    }
+}
+
+- (void)testPlanAReturnCommitsRawInputUnlessNavigated {
+    TestInputController *controller = [[TestInputController alloc] init];
+    FakeInsertClient *client = [[FakeInsertClient alloc] init];
+
+    // Unnavigated Return commits raw ASCII ("git" stays "git", not "gît").
+    [controller setOriginalBuffer:@"git"];
+    NSArray *cands = [controller candidates:client];
+    [controller candidateSelectionChanged:[[NSAttributedString alloc] initWithString:cands.firstObject]];
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client]);
+    XCTAssertEqualObjects(client.insertedText, @"git");
+
+    // Navigated Return commits the chosen candidate without trailing space.
+    [controller setOriginalBuffer:@"ecole"];
+    cands = [controller candidates:client];
+    [controller setHasNavigatedCandidates:YES];
+    [controller candidateSelectionChanged:[[NSAttributedString alloc] initWithString:cands.firstObject]];
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client]);
+    XCTAssertEqualObjects(client.insertedText, @"école");
+}
+
+- (void)testEscapePassesThroughWhenIdleAndNeverDeletesDocumentSelection {
+    TestInputController *controller = [[TestInputController alloc] init];
+    FakeInsertClient *client = [[FakeInsertClient alloc] init];
+
+    // Idle Escape must return NO without calling insertText:@"" on the host client.
+    XCTAssertFalse([controller onKeyEvent:KeyDownEvent(@"\x1B", 53) client:client]);
+    XCTAssertEqual(client.insertCallCount, 0);
+
+    // Active composition Escape cancels composition cleanly and returns YES.
+    [controller setOriginalBuffer:@"ecole"];
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\x1B", 53) client:client]);
+    XCTAssertEqualObjects([controller originalBuffer], @"");
+    XCTAssertEqualObjects(client.markedText, @"");
+    XCTAssertEqual(client.insertCallCount, 0);
 }
 
 - (void)testCandidateIndexResetsWhenCandidateListRebuilds {
@@ -486,11 +596,8 @@ extern NSUserDefaults *preference;
     [controller setOriginalBuffer:@"ecole"];
     [controller candidates:nil];
 
-    // Simulate having navigated away from the top of the list with the arrow keys.
     [controller setCurrentCandidateIndex:5];
 
-    // Retyping (or backspacing) rebuilds the candidate list, which should reset the
-    // selection back to the top instead of leaving the stale index from before.
     [controller setOriginalBuffer:@"ecole"];
     [controller candidates:nil];
 
@@ -503,8 +610,6 @@ extern NSUserDefaults *preference;
     NSArray *candidates = [controller candidates:nil];
     XCTAssertGreaterThan(candidates.count, 2);
 
-    // A mouse click (or any framework-driven selection change) should update the
-    // tracked index to match the candidate that was actually selected.
     [controller candidateSelectionChanged:[[NSAttributedString alloc] initWithString:candidates[2]]];
 
     XCTAssertEqual([controller currentCandidateIndex], 3);
@@ -525,39 +630,45 @@ extern NSUserDefaults *preference;
     NSArray *candidates = [controller candidates:nil];
     XCTAssertGreaterThan(candidates.count, 0);
 
-    // IMKCandidates fires candidateSelectionChanged: the instant a fresh list appears,
-    // auto-highlighting the first entry - not because the user did anything. Previewing
-    // that inline would silently rewrite "cont" into e.g. "continue" before it was asked
-    // for, so this must not touch the marked text yet.
     [controller candidateSelectionChanged:[[NSAttributedString alloc] initWithString:candidates.firstObject]];
     XCTAssertEqual(controller.preeditCallCount, 0);
 
-    // Once the user has actually navigated the candidate list, previewing the highlighted
-    // candidate inline is the expected, tested behavior (see
-    // testCandidatePreviewKeepsOriginalInsertionIndex).
     [controller setHasNavigatedCandidates:YES];
     [controller candidateSelectionChanged:[[NSAttributedString alloc] initWithString:candidates.firstObject]];
     XCTAssertEqualObjects(controller.lastPreeditString, candidates.firstObject);
 }
 
-- (void)testSpacedPunctuationGetsNarrowNoBreakSpaceBefore {
+- (void)testSpacedPunctuationGetsNarrowNoBreakSpaceAndSwallowsDuplicateManualSpace {
     TestInputController *controller = [[TestInputController alloc] init];
     FakeInsertClient *client = [[FakeInsertClient alloc] init];
     [controller setOriginalBuffer:@"bonjour"];
 
     [controller commitFrenchPunctuation:@"!" client:client];
-
     XCTAssertEqualObjects(client.insertedText, @"bonjour ! ");
+
+    // An immediate manual Space press right after auto-spaced punctuation is absorbed so
+    // muscle-memory typing ("bonjour! monde") never produces a double space.
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@" ", 49) client:client]);
+    XCTAssertFalse([controller onKeyEvent:KeyDownEvent(@" ", 49) client:client]);
 }
 
-- (void)testCommaAndPeriodGetTrailingSpaceOnly {
+- (void)testCommaGetsTrailingSpaceWhilePeriodAndURLsStayIntact {
     TestInputController *controller = [[TestInputController alloc] init];
     FakeInsertClient *client = [[FakeInsertClient alloc] init];
     [controller setOriginalBuffer:@"bonjour"];
 
     [controller commitFrenchPunctuation:@"," client:client];
-
     XCTAssertEqualObjects(client.insertedText, @"bonjour, ");
+
+    // Filenames and domains must not get an unwanted space after "."
+    [controller setOriginalBuffer:@"README"];
+    [controller commitFrenchPunctuation:@"." client:client];
+    XCTAssertEqualObjects(client.insertedText, @"README.");
+
+    // URL schemes must not get French narrow non-breaking spaces around ":"
+    [controller setOriginalBuffer:@"https"];
+    [controller commitFrenchPunctuation:@":" client:client];
+    XCTAssertEqualObjects(client.insertedText, @"https:");
 }
 
 - (void)testOtherPunctuationIsAppendedWithNoSpacing {
@@ -584,37 +695,61 @@ extern NSUserDefaults *preference;
     XCTAssertNil([controller recentContext]);
 }
 
-- (void)testOnboardingShownOnlyOnFirstActivation {
-    // activateServer: fires on every switch back into this input source, which happens
-    // constantly in normal use - the unprompted preferences page must only appear once ever,
-    // not every time.
+- (void)testOnboardingShownOnlyOnFirstActivationAndKeyboardLayoutPreferenceApplies {
     TestInputController *controller = [[TestInputController alloc] init];
-    [controller activateServer:nil];
+    FakeInsertClient *client = [[FakeInsertClient alloc] init];
+    [controller activateServer:client];
     XCTAssertEqual(controller.onboardingShownCount, 1);
+    XCTAssertEqualObjects(client.overriddenKeyboardLayout, @"com.apple.keylayout.US");
 
-    [controller activateServer:nil];
-    [controller activateServer:nil];
+    [preference setObject:@"french" forKey:@"keyboardLayout"];
+    [controller activateServer:client];
     XCTAssertEqual(controller.onboardingShownCount, 1);
+    XCTAssertEqualObjects(client.overriddenKeyboardLayout, @"com.apple.keylayout.French");
+
+    client.overriddenKeyboardLayout = nil;
+    [preference setObject:@"system" forKey:@"keyboardLayout"];
+    [controller activateServer:client];
+    XCTAssertNil(client.overriddenKeyboardLayout);
 }
 
-// These use a randomized nonsense input so they can't collide with anything a real user
-// would type on a machine that shares this same local substitutions.sqlite3 file (the
-// substitution tests in TestWebServer.mm follow the same convention). The leftover rows
-// are inert - nobody ever actually types "xtestinput12345" - so they're not cleaned up
-// afterward, unlike substitutions which are user-visible in the preferences page.
-- (void)testLearnedSelectionRequiresRepeatedChoiceBeforeInfluencingRanking {
+- (void)testLearnedSelectionRequiresRepeatedExplicitChoiceAndNormalizesSentenceCase {
     NSString *input = [NSString stringWithFormat:@"xtestinput%u", arc4random()];
-    NSString *word = [NSString stringWithFormat:@"xtestword%u", arc4random()];
+    NSString *capitalizedInput = [input capitalizedString];
+    NSString *capitalizedWord = [NSString stringWithFormat:@"Xtestword%u", arc4random()];
+    NSString *lowercaseWord = [capitalizedWord lowercaseString];
 
     XCTAssertEqualObjects([self.engine getFrenchCandidates:input], @[ input ]);
 
-    [self.engine recordWordSelection:word forInput:input];
-    XCTAssertEqualObjects([self.engine getFrenchCandidates:input], @[ input ], @"a single pick shouldn't be learned yet");
+    [self.engine recordWordSelection:capitalizedWord forInput:capitalizedInput];
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:input], @[ input ]);
 
-    [self.engine recordWordSelection:word forInput:input];
-    NSArray *afterSecondPick = [self.engine getFrenchCandidates:input];
-    XCTAssertEqualObjects(afterSecondPick.firstObject, word);
-    XCTAssertTrue([afterSecondPick containsObject:input]);
+    [self.engine recordWordSelection:capitalizedWord forInput:capitalizedInput];
+    // Sentence-initial learning ("Xtestinput" -> "Xtestword") must yield lowercase mid-sentence
+    // and capitalized at sentence start.
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:input].firstObject, lowercaseWord);
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:capitalizedInput].firstObject, capitalizedWord);
+}
+
+- (void)testPassiveSpaceCommitDoesNotPolluteLearnedSelections {
+    TestInputController *controller = [[TestInputController alloc] init];
+    FakeInsertClient *client = [[FakeInsertClient alloc] init];
+
+    for (int i = 0; i < 3; i++) {
+        [controller setOriginalBuffer:@"ecole"];
+        NSArray *cands = [controller candidates:client];
+        [controller candidateSelectionChanged:[[NSAttributedString alloc] initWithString:cands.firstObject]];
+        [controller onKeyEvent:KeyDownEvent(@" ", 49) client:client];
+    }
+
+    // Even if user passively pressed Space 3 times on "a" -> "à", context "il" + "a" must still
+    // yield "a" rather than being permanently overridden by passive word_selections counts.
+    for (int i = 0; i < 3; i++) {
+        [controller resetContext];
+        [controller setOriginalBuffer:@"a"];
+        [controller onKeyEvent:KeyDownEvent(@" ", 49) client:client];
+    }
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"a" context:@"il" autoCommitDefault:NULL].firstObject, @"a");
 }
 
 - (void)testManualSubstitutionOutranksLearnedSelection {
@@ -631,6 +766,22 @@ extern NSUserDefaults *preference;
     XCTAssertTrue([forms containsObject:learnedWord]);
 
     [self.engine removeSubstitution:input];
+}
+
+- (void)testExplicitNavigatedPunctuationCommitRecordsLearnedSelection {
+    NSString *input = [NSString stringWithFormat:@"xtestpunct%u", arc4random()];
+    NSString *word = [NSString stringWithFormat:@"xtestpunctword%u", arc4random()];
+    TestInputController *controller = [[TestInputController alloc] init];
+    FakeInsertClient *client = [[FakeInsertClient alloc] init];
+
+    for (int i = 0; i < 2; i++) {
+        [controller setOriginalBuffer:input];
+        [controller setHasNavigatedCandidates:YES];
+        [controller setComposedBuffer:word];
+        [controller commitFrenchPunctuation:@"," client:client];
+    }
+
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:input].firstObject, word);
 }
 
 @end

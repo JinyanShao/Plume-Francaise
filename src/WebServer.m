@@ -10,35 +10,33 @@ extern ConversionEngine *engine;
 
 NSString *COMMIT_WORD_WITH_SPACE_KEY = @"commitWordWithSpace";
 NSString *GENDER_AGREEMENT_KEY = @"genderAgreement";
+NSString *KEYBOARD_LAYOUT_KEY = @"keyboardLayout";
+
+static BOOL IsWebServerRunningUnderXCTest(void) {
+    return NSClassFromString(@"XCTestCase") != nil ||
+           NSProcessInfo.processInfo.environment[@"XCTestConfigurationFilePath"] != nil;
+}
 
 @interface WebServer ()
 
 @property(nonatomic, strong) GCDWebServer *server;
+@property(nonatomic, readwrite) NSUInteger port;
 @property(atomic, strong) NSURLSessionConfiguration *updateSessionConfiguration;
 
 @end
 
 @implementation WebServer
 
-static int port = 62718;
+static const NSUInteger kDefaultPreferencesPort = 62718;
 
-// The preferences page is only ever served from this same loopback origin. Any request
-// that changes state must present a matching Origin header, or it is rejected. Browsers
-// attach Origin to every same-origin fetch that isn't a plain GET/HEAD, as well as to
-// cross-site requests (including plain HTML form submissions), so this reliably tells
-// apart our own page from a malicious site trying to drive the preferences server via
-// the user's browser (CSRF / DNS-rebinding style attacks against localhost services).
-static BOOL RequestHasTrustedOrigin(GCDWebServerRequest *request) {
+static BOOL RequestHasTrustedOrigin(GCDWebServerRequest *request, NSUInteger activePort) {
     NSString *origin = request.headers[@"Origin"];
-    if (origin.length == 0)
+    if (origin.length == 0 || activePort == 0)
         return NO;
-    NSString *expectedOrigin = [NSString stringWithFormat:@"http://localhost:%d", port];
+    NSString *expectedOrigin = [NSString stringWithFormat:@"http://localhost:%lu", (unsigned long)activePort];
     return [origin caseInsensitiveCompare:expectedOrigin] == NSOrderedSame;
 }
 
-// Compares two "vX.Y.Z"-ish version strings component by component. Returns YES if
-// `latest` is strictly newer than `current`. Missing or non-numeric components are
-// treated as 0, so this degrades gracefully instead of throwing on unexpected input.
 static BOOL VersionIsNewer(NSString *latest, NSString *current) {
     NSCharacterSet *nonDigits = [NSCharacterSet characterSetWithCharactersInString:@"0123456789."];
     NSString *cleanLatest = [[latest componentsSeparatedByCharactersInSet:nonDigits.invertedSet] componentsJoinedByString:@""];
@@ -63,11 +61,20 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
     return server;
 }
 
+- (NSDictionary *)currentPreferencesPayload {
+    return @{
+        COMMIT_WORD_WITH_SPACE_KEY : @([preference boolForKey:COMMIT_WORD_WITH_SPACE_KEY]),
+        GENDER_AGREEMENT_KEY : [preference stringForKey:GENDER_AGREEMENT_KEY] ?: @"unspecified",
+        KEYBOARD_LAYOUT_KEY : [preference stringForKey:KEYBOARD_LAYOUT_KEY] ?: @"us",
+    };
+}
+
 - (void)start {
     if (self.server) {
         return;
     }
 
+    __weak typeof(self) weakSelf = self;
     GCDWebServer *webServer = [[GCDWebServer alloc] init];
     [webServer addGETHandlerForBasePath:@"/"
                           directoryPath:[NSString stringWithFormat:@"%@/%@", [NSBundle mainBundle].resourcePath, @"web"]
@@ -79,34 +86,38 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                               path:@"/preference"
                       requestClass:[GCDWebServerRequest class]
                       processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
-                          return [GCDWebServerDataResponse responseWithJSONObject:@{
-                              COMMIT_WORD_WITH_SPACE_KEY : @([preference boolForKey:COMMIT_WORD_WITH_SPACE_KEY]),
-                              GENDER_AGREEMENT_KEY : [preference stringForKey:GENDER_AGREEMENT_KEY] ?: @"unspecified"
-                          }];
+                          return [GCDWebServerDataResponse responseWithJSONObject:[weakSelf currentPreferencesPayload] ?: @{}];
                       }];
 
     [webServer addHandlerForMethod:@"POST"
                               path:@"/preference"
                       requestClass:[GCDWebServerDataRequest class]
                       processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
-                          if (!RequestHasTrustedOrigin(request))
+                          if (!RequestHasTrustedOrigin(request, weakSelf.port))
                               return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
                                                                                 message:@"Untrusted origin"];
 
                           NSDictionary *data = ((GCDWebServerDataRequest *)request).jsonObject;
+                          if ([data isKindOfClass:NSDictionary.class]) {
+                              if (data[COMMIT_WORD_WITH_SPACE_KEY] != nil) {
+                                  BOOL commitWordWithSpace = [data[COMMIT_WORD_WITH_SPACE_KEY] boolValue];
+                                  [preference setBool:commitWordWithSpace forKey:COMMIT_WORD_WITH_SPACE_KEY];
+                              }
 
-                          bool commitWordWithSpace = [data[COMMIT_WORD_WITH_SPACE_KEY] boolValue];
-                          [preference setBool:commitWordWithSpace forKey:COMMIT_WORD_WITH_SPACE_KEY];
+                              NSSet *validGenders = [NSSet setWithArray:@[ @"unspecified", @"masculine", @"feminine" ]];
+                              NSString *genderAgreement = data[GENDER_AGREEMENT_KEY];
+                              if ([genderAgreement isKindOfClass:NSString.class] && [validGenders containsObject:genderAgreement])
+                                  [preference setObject:genderAgreement forKey:GENDER_AGREEMENT_KEY];
 
-                          NSSet *validGenders = [NSSet setWithArray:@[ @"unspecified", @"masculine", @"feminine" ]];
-                          NSString *genderAgreement = data[GENDER_AGREEMENT_KEY];
-                          if ([validGenders containsObject:genderAgreement])
-                              [preference setObject:genderAgreement forKey:GENDER_AGREEMENT_KEY];
+                              NSSet *validLayouts = [NSSet setWithArray:@[
+                                  @"us", @"french", @"french-pc", @"swiss-french", @"canadian-french", @"system"
+                              ]];
+                              NSString *keyboardLayout = data[KEYBOARD_LAYOUT_KEY];
+                              if ([keyboardLayout isKindOfClass:NSString.class] && [validLayouts containsObject:keyboardLayout])
+                                  [preference setObject:keyboardLayout forKey:KEYBOARD_LAYOUT_KEY];
+                          }
 
-                          return [GCDWebServerDataResponse responseWithJSONObject:@{
-                              COMMIT_WORD_WITH_SPACE_KEY : @([preference boolForKey:COMMIT_WORD_WITH_SPACE_KEY]),
-                              GENDER_AGREEMENT_KEY : [preference stringForKey:GENDER_AGREEMENT_KEY] ?: @"unspecified"
-                          }];
+                          return [GCDWebServerDataResponse responseWithJSONObject:[weakSelf currentPreferencesPayload] ?: @{}];
                       }];
 
     [webServer addHandlerForMethod:@"GET"
@@ -120,14 +131,15 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                               path:@"/substitutions"
                       requestClass:[GCDWebServerDataRequest class]
                       processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
-                          if (!RequestHasTrustedOrigin(request))
+                          if (!RequestHasTrustedOrigin(request, weakSelf.port))
                               return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
                                                                                 message:@"Untrusted origin"];
 
                           NSDictionary *data = ((GCDWebServerDataRequest *)request).jsonObject;
-                          NSString *key = data[@"key"];
-                          NSString *value = data[@"value"];
-                          if (key.length > 0 && value.length > 0) {
+                          NSString *key = [data isKindOfClass:NSDictionary.class] ? data[@"key"] : nil;
+                          NSString *value = [data isKindOfClass:NSDictionary.class] ? data[@"value"] : nil;
+                          if ([key isKindOfClass:NSString.class] && [value isKindOfClass:NSString.class] &&
+                              key.length > 0 && value.length > 0) {
                               [engine addSubstitution:key value:value];
                           }
                           return [GCDWebServerDataResponse responseWithJSONObject:[engine allSubstitutions]];
@@ -137,12 +149,13 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                          pathRegex:@"/substitutions/(.+)"
                       requestClass:[GCDWebServerRequest class]
                       processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
-                          if (!RequestHasTrustedOrigin(request))
+                          if (!RequestHasTrustedOrigin(request, weakSelf.port))
                               return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
                                                                                 message:@"Untrusted origin"];
 
                           NSArray *captures = [request attributeForKey:GCDWebServerRequestAttribute_RegexCaptures];
-                          NSString *key = captures.firstObject;
+                          NSString *rawKey = captures.firstObject;
+                          NSString *key = [rawKey stringByRemovingPercentEncoding] ?: rawKey;
                           if (key.length > 0) {
                               [engine removeSubstitution:key];
                           }
@@ -153,7 +166,7 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                               path:@"/reset-learned-selections"
                       requestClass:[GCDWebServerRequest class]
                       processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
-                          if (!RequestHasTrustedOrigin(request))
+                          if (!RequestHasTrustedOrigin(request, weakSelf.port))
                               return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
                                                                                 message:@"Untrusted origin"];
 
@@ -161,72 +174,80 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                           return [GCDWebServerDataResponse responseWithJSONObject:@{@"ok" : @YES}];
                       }];
 
-    // The only network request this app ever makes, and only when the user clicks
-    // "Check for updates" in the preferences page. Nothing is sent besides the plain
-    // HTTPS request GitHub's public releases API requires; no identifying data is included.
-    // POST (not GET) so browsers attach an Origin header we can check: fetch() only sends
-    // Origin on non-GET/HEAD requests, even for same-origin calls.
     [webServer addHandlerForMethod:@"POST"
-                                path:@"/update-check"
-                        requestClass:[GCDWebServerRequest class]
-                   asyncProcessBlock:^(GCDWebServerRequest *request, GCDWebServerCompletionBlock completionBlock) {
-                       if (!RequestHasTrustedOrigin(request)) {
-                           completionBlock([GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
-                                                                                       message:@"Untrusted origin"]);
-                           return;
-                       }
-                       NSString *currentVersion = [NSBundle mainBundle].infoDictionary[@"CFBundleShortVersionString"] ?: @"0";
-                       NSURL *url = [NSURL URLWithString:@"https://api.github.com/repos/JinyanShao/Plume-Francaise/releases/latest"];
-                       NSMutableURLRequest *githubRequest = [NSMutableURLRequest requestWithURL:url];
-                       [githubRequest setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
-                       NSURLSessionConfiguration *configuration = self.updateSessionConfiguration ?: [NSURLSessionConfiguration ephemeralSessionConfiguration];
-                       configuration.timeoutIntervalForRequest = 8;
-                       NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration];
-                       NSURLSessionDataTask *task = [session
-                           dataTaskWithRequest:githubRequest
-                             completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-                                 if (error || data.length == 0) {
-                                     completionBlock([GCDWebServerErrorResponse
-                                         responseWithServerError:kGCDWebServerHTTPStatusCode_ServiceUnavailable
-                                                          message:@"Could not reach GitHub: %@", error.localizedDescription ?: @"empty response"]);
-                                     return;
-                                 }
-                                 id release = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-                                 id tagName = [release isKindOfClass:NSDictionary.class] ? release[@"tag_name"] : nil;
-                                 if (![response isKindOfClass:NSHTTPURLResponse.class] ||
-                                     ((NSHTTPURLResponse *)response).statusCode != 200 ||
-                                     ![tagName isKindOfClass:NSString.class] || [tagName length] == 0) {
-                                     completionBlock([GCDWebServerErrorResponse
-                                         responseWithServerError:kGCDWebServerHTTPStatusCode_ServiceUnavailable
-                                                          message:@"Unexpected response from GitHub"]);
-                                     return;
-                                 }
-                                 NSString *latestVersion = [tagName hasPrefix:@"v"] ? [tagName substringFromIndex:1] : tagName;
-                                 id releaseUrl = release[@"html_url"];
-                                 if (![releaseUrl isKindOfClass:NSString.class])
-                                     releaseUrl = nil;
-                                 completionBlock([GCDWebServerDataResponse responseWithJSONObject:@{
-                                     @"currentVersion" : currentVersion,
-                                     @"latestVersion" : latestVersion,
-                                     @"updateAvailable" : @(VersionIsNewer(latestVersion, currentVersion)),
-                                     @"releaseUrl" : releaseUrl ?: @"https://github.com/JinyanShao/Plume-Francaise/releases",
-                                 }]);
-                             }];
-                       [task resume];
-                       [session finishTasksAndInvalidate];
-                   }];
+                              path:@"/update-check"
+                      requestClass:[GCDWebServerRequest class]
+                 asyncProcessBlock:^(GCDWebServerRequest *request, GCDWebServerCompletionBlock completionBlock) {
+                     if (!RequestHasTrustedOrigin(request, weakSelf.port)) {
+                         completionBlock([GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
+                                                                                     message:@"Untrusted origin"]);
+                         return;
+                     }
+                     NSString *currentVersion = [NSBundle mainBundle].infoDictionary[@"CFBundleShortVersionString"] ?: @"0";
+                     NSURL *url = [NSURL URLWithString:@"https://api.github.com/repos/JinyanShao/Plume-Francaise/releases/latest"];
+                     NSMutableURLRequest *githubRequest = [NSMutableURLRequest requestWithURL:url];
+                     [githubRequest setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
+                     NSURLSessionConfiguration *configuration = weakSelf.updateSessionConfiguration ?: [NSURLSessionConfiguration ephemeralSessionConfiguration];
+                     configuration.timeoutIntervalForRequest = 8;
+                     NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration];
+                     NSURLSessionDataTask *task = [session
+                         dataTaskWithRequest:githubRequest
+                           completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+                               if (error || data.length == 0) {
+                                   completionBlock([GCDWebServerErrorResponse
+                                       responseWithServerError:kGCDWebServerHTTPStatusCode_ServiceUnavailable
+                                                       message:@"Could not reach GitHub: %@", error.localizedDescription ?: @"empty response"]);
+                                   return;
+                               }
+                               id release = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                               id tagName = [release isKindOfClass:NSDictionary.class] ? release[@"tag_name"] : nil;
+                               if (![response isKindOfClass:NSHTTPURLResponse.class] ||
+                                   ((NSHTTPURLResponse *)response).statusCode != 200 ||
+                                   ![tagName isKindOfClass:NSString.class] || [tagName length] == 0) {
+                                   completionBlock([GCDWebServerErrorResponse
+                                       responseWithServerError:kGCDWebServerHTTPStatusCode_ServiceUnavailable
+                                                       message:@"Unexpected response from GitHub"]);
+                                   return;
+                               }
+                               NSString *latestVersion = [tagName hasPrefix:@"v"] ? [tagName substringFromIndex:1] : tagName;
+                               id releaseUrl = release[@"html_url"];
+                               if (![releaseUrl isKindOfClass:NSString.class])
+                                   releaseUrl = nil;
+                               completionBlock([GCDWebServerDataResponse responseWithJSONObject:@{
+                                   @"currentVersion" : currentVersion,
+                                   @"latestVersion" : latestVersion,
+                                   @"updateAvailable" : @(VersionIsNewer(latestVersion, currentVersion)),
+                                   @"releaseUrl" : releaseUrl ?: @"https://github.com/JinyanShao/Plume-Francaise/releases",
+                               }]);
+                           }];
+                     [task resume];
+                     [session finishTasksAndInvalidate];
+                 }];
 
+    // Use an ephemeral loopback port when running under XCTest so tests never collide with
+    // or require killing an already-running installed Plume Française process.
+    NSUInteger preferredPort = IsWebServerRunningUnderXCTest() ? 0 : kDefaultPreferencesPort;
     NSMutableDictionary *options = [NSMutableDictionary dictionary];
-    options[GCDWebServerOption_Port] = @(port);
+    options[GCDWebServerOption_Port] = @(preferredPort);
     options[GCDWebServerOption_BindToLocalhost] = @YES;
 
     NSError *error = nil;
-    if (![webServer startWithOptions:options error:&error]) {
-        NSLog(@"[PlumeFrancaise] Failed to start preferences server on port %d: %@", port, error);
+    if (![webServer startWithOptions:options error:&error] && preferredPort != 0) {
+        NSLog(@"[PlumeFrancaise] Port %lu unavailable (%@), falling back to an ephemeral localhost port",
+              (unsigned long)preferredPort, error);
+        options[GCDWebServerOption_Port] = @0;
+        error = nil;
+        if (![webServer startWithOptions:options error:&error]) {
+            NSLog(@"[PlumeFrancaise] Failed to start preferences server: %@", error);
+            return;
+        }
+    } else if (error) {
+        NSLog(@"[PlumeFrancaise] Failed to start preferences server: %@", error);
         return;
     }
 
     self.server = webServer;
+    self.port = webServer.port;
 }
 
 @end

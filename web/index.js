@@ -1,5 +1,6 @@
 const commitWordWithSpace = document.querySelector("#commitWordWithSpace");
 const genderAgreement = document.querySelector("#genderAgreement");
+const keyboardLayout = document.querySelector("#keyboardLayout");
 const substitutionForm = document.querySelector("#substitutionForm");
 const substitutionKey = document.querySelector("#substitutionKey");
 const substitutionValue = document.querySelector("#substitutionValue");
@@ -70,6 +71,7 @@ async function loadPreference() {
   const preference = await requestJSON("/preference");
   commitWordWithSpace.checked = Boolean(preference.commitWordWithSpace);
   genderAgreement.value = preference.genderAgreement || "unspecified";
+  keyboardLayout.value = preference.keyboardLayout || "us";
 }
 
 async function savePreference() {
@@ -78,6 +80,7 @@ async function savePreference() {
     body: JSON.stringify({
       commitWordWithSpace: commitWordWithSpace.checked,
       genderAgreement: genderAgreement.value,
+      keyboardLayout: keyboardLayout.value,
     }),
   });
   setStatus("Préférence enregistrée.");
@@ -106,6 +109,7 @@ substitutionForm.addEventListener("submit", async (event) => {
 
 commitWordWithSpace.addEventListener("change", savePreference);
 genderAgreement.addEventListener("change", savePreference);
+keyboardLayout.addEventListener("change", savePreference);
 
 checkUpdateButton.addEventListener("click", async () => {
   checkUpdateButton.disabled = true;

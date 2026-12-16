@@ -1,4 +1,5 @@
 #import "ConversionEngine.h"
+#import "InputApplicationDelegate.h"
 #import "WebServer.h"
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
@@ -11,6 +12,12 @@ const NSString *kConnectionName = @"PlumeFrancaise_Connection";
 IMKCandidates *sharedCandidates;
 
 static NSString *const kSourceID = @"github.jinyanshao.inputmethod.PlumeFrancaise";
+static NSString *const kTestDefaultsSuiteName = @"PlumeFrancaiseIsolatedTests";
+
+static BOOL IsRunningTestBundle(void) {
+    return NSClassFromString(@"XCTestCase") != nil ||
+           NSProcessInfo.processInfo.environment[@"XCTestConfigurationFilePath"] != nil;
+}
 
 void registerInputSource() {
     NSURL *bundleURL = [NSBundle mainBundle].bundleURL;
@@ -26,7 +33,6 @@ void activateInputSource() {
         TISInputSourceRef inputSource = (TISInputSourceRef)(CFArrayGetValueAtIndex(sourceList, i));
         NSString *sourceID = (__bridge NSString *)(TISGetInputSourceProperty(inputSource, kTISPropertyInputSourceID));
         if ([sourceID isEqualToString:kSourceID]) {
-            // Always enable first; safe to call even if already enabled.
             TISEnableInputSource(inputSource);
             NSLog(@"Enabled input source: %@", sourceID);
 
@@ -55,8 +61,17 @@ void deactivateInputSource() {
 }
 
 void initPreference() {
-    preference = [NSUserDefaults standardUserDefaults];
-    NSDictionary *defaultPrefs = @{@"commitWordWithSpace" : @YES, @"genderAgreement" : @"unspecified"};
+    if (IsRunningTestBundle()) {
+        preference = [[NSUserDefaults alloc] initWithSuiteName:kTestDefaultsSuiteName];
+        [preference removePersistentDomainForName:kTestDefaultsSuiteName];
+    } else {
+        preference = [NSUserDefaults standardUserDefaults];
+    }
+    NSDictionary *defaultPrefs = @{
+        @"commitWordWithSpace" : @YES,
+        @"genderAgreement" : @"unspecified",
+        @"keyboardLayout" : @"us",
+    };
     [preference registerDefaults:defaultPrefs];
 }
 
@@ -73,21 +88,27 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
+    initPreference();
+
     NSString *identifier = [NSBundle mainBundle].bundleIdentifier;
     IMKServer *server = [[IMKServer alloc] initWithName:(NSString *)kConnectionName bundleIdentifier:identifier];
 
     sharedCandidates = [[IMKCandidates alloc] initWithServer:server panelType:kIMKSingleColumnScrollingCandidatePanel];
 
-    if (!sharedCandidates) {
+    if (!sharedCandidates && !IsRunningTestBundle()) {
         NSLog(@"Fatal error: Cannot initialize shared candidate panel with connection %@.", kConnectionName);
         return -1;
     }
 
     engine = [ConversionEngine sharedEngine];
 
+    static InputApplicationDelegate *fallbackDelegate = nil;
     [[NSBundle mainBundle] loadNibNamed:@"PreferencesMenu" owner:[NSApplication sharedApplication] topLevelObjects:nil];
-
-    initPreference();
+    if (![NSApplication sharedApplication].delegate) {
+        fallbackDelegate = [[InputApplicationDelegate alloc] init];
+        [fallbackDelegate ensureMenuConfigured];
+        [NSApplication sharedApplication].delegate = fallbackDelegate;
+    }
 
     [[WebServer sharedServer] start];
 

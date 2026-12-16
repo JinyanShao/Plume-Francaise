@@ -1,12 +1,16 @@
 #import "FMDB.h"
 #import <Cocoa/Cocoa.h>
-#import "MDCDamerauLevenshtein.h"
 
 @interface ConversionEngine : NSObject
 
 + (instancetype)sharedEngine;
+- (instancetype)initWithFrenchDatabasePath:(NSString *)frenchDbPath
+                  substitutionDatabasePath:(NSString *)subDbPath;
 
 - (NSArray *)getFrenchCandidates:(NSString *)originalInput;
+- (NSArray *)getFrenchCandidates:(NSString *)originalInput
+                         context:(NSString *)context
+               autoCommitDefault:(BOOL *)autoCommitDefault;
 - (NSArray *)getFrenchConjugations:(NSString *)input maxResults:(NSInteger)max;
 - (NSArray *)getFrenchConjugations:(NSString *)input context:(NSString *)context maxResults:(NSInteger)max;
 - (NSArray *)getFrenchSpellingCorrections:(NSString *)input maxResults:(NSInteger)max;

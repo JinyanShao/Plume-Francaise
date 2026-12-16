@@ -125,9 +125,13 @@ select {
   font: inherit;
 }
 
-select {
-  max-width: 320px;
+.field-block {
+  display: block;
   margin-top: 16px;
+}
+
+select {
+  max-width: 420px;
 }
 
 button {

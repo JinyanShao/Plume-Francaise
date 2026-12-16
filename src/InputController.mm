@@ -3,6 +3,7 @@
 
 #import "InputApplicationDelegate.h"
 #import "InputController.h"
+#import "WebServer.h"
 
 extern IMKCandidates *sharedCandidates;
 extern NSUserDefaults *preference;
@@ -11,7 +12,50 @@ extern ConversionEngine *engine;
 #define MAX_RECENT_WORDS 4
 
 typedef NSInteger KeyCode;
-static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC = 53, KEY_ARROW_DOWN = 125, KEY_ARROW_UP = 126;
+static const KeyCode KEY_RETURN = 36,
+                     KEY_TAB = 48,
+                     KEY_SPACE = 49,
+                     KEY_DELETE = 51,
+                     KEY_ESC = 53,
+                     KEY_KEYPAD_ENTER = 76,
+                     KEY_HOME = 115,
+                     KEY_PAGE_UP = 116,
+                     KEY_FORWARD_DELETE = 117,
+                     KEY_END = 119,
+                     KEY_PAGE_DOWN = 121,
+                     KEY_ARROW_LEFT = 123,
+                     KEY_ARROW_RIGHT = 124,
+                     KEY_ARROW_DOWN = 125,
+                     KEY_ARROW_UP = 126;
+
+static BOOL IsFrenchInputLetter(unichar ch) {
+    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))
+        return YES;
+    // Accept directly typed French/Latin accented letters (e.g. é, è, ç, à, ù, œ, æ on AZERTY
+    // or via Option dead-keys) so mid-word accented characters extend composition cleanly.
+    if (ch >= 0x00C0 && ch <= 0x024F) {
+        return [[NSCharacterSet letterCharacterSet] characterIsMember:ch];
+    }
+    return NO;
+}
+
+static BOOL IsTechnicalLiteralPunctuation(NSString *punctuation) {
+    static NSSet *technical;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        technical = [NSSet setWithArray:@[ @"@", @"/", @"\\", @"_", @"~" ]];
+    });
+    return [technical containsObject:punctuation];
+}
+
+static BOOL IsURISchemeOrHostPrefix(NSString *input) {
+    static NSSet *schemes;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        schemes = [NSSet setWithArray:@[ @"http", @"https", @"mailto", @"file", @"ftp", @"ssh", @"localhost" ]];
+    });
+    return [schemes containsObject:input.lowercaseString];
+}
 
 @interface InputController ()
 
@@ -30,28 +74,41 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
 
 - (BOOL)handleEvent:(NSEvent *)event client:(id)sender {
     NSUInteger modifiers = event.modifierFlags;
-    bool handled = NO;
+    BOOL handled = NO;
     switch (event.type) {
     case NSEventTypeFlagsChanged:
         if (_lastEventType == NSEventTypeFlagsChanged && _lastModifiers == modifiers) {
             return YES;
         }
         break;
-    case NSEventTypeKeyDown:
-        // ignore Command+X hotkeys.
-        if (modifiers & NSEventModifierFlagCommand)
-            break;
-
-        if (modifiers & NSEventModifierFlagOption) {
-            return false;
+    case NSEventTypeKeyDown: {
+        BOOL hasBufferedText = [self originalBuffer].length > 0;
+        // Commit any active preedit cleanly before passing Command/Control shortcuts
+        // (such as Cmd+A, Cmd+C, Cmd+Z, Ctrl+A) through to the host application.
+        if (modifiers & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
+            if (hasBufferedText) {
+                [self commitComposition:sender];
+            }
+            _swallowNextSpaceAfterPunctuation = NO;
+            return NO;
         }
 
-        if (modifiers & NSEventModifierFlagControl) {
-            return false;
+        if (modifiers & NSEventModifierFlagOption) {
+            NSString *chars = event.characters;
+            if (chars.length == 1 && IsFrenchInputLetter([chars characterAtIndex:0])) {
+                handled = [self onKeyEvent:event client:sender];
+                break;
+            }
+            if (hasBufferedText) {
+                [self commitComposition:sender];
+            }
+            _swallowNextSpaceAfterPunctuation = NO;
+            return NO;
         }
 
         handled = [self onKeyEvent:event client:sender];
         break;
+    }
     default:
         break;
     }
@@ -61,60 +118,147 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
     return handled;
 }
 
+- (void)ensureCandidatesUpToDate {
+    NSString *originalInput = [self originalBuffer];
+    if (originalInput.length == 0) {
+        _candidates = [[NSMutableArray alloc] init];
+        _autoCommitDefault = NO;
+        _candidatesSnapshotInput = @"";
+        return;
+    }
+    if (![_candidatesSnapshotInput isEqualToString:originalInput] || !_candidates) {
+        BOOL autoCommit = NO;
+        NSArray *list = [engine getFrenchCandidates:originalInput
+                                            context:[self recentContext]
+                                  autoCommitDefault:&autoCommit];
+        _candidates = [NSMutableArray arrayWithArray:list];
+        _autoCommitDefault = autoCommit;
+        _candidatesSnapshotInput = [originalInput copy];
+    }
+}
+
+// Plan A resolution:
+// - If the user explicitly navigated candidates with arrow keys, commit their highlighted choice
+//   and record it for personal learning.
+// - Otherwise, auto-convert only when ConversionEngine flagged a high-confidence match
+//   (substitution, learned choice, exact dictionary/compound word, valid elision, or active
+//   contextual grammar match), without recording passive Space presses into word_selections.
+// - Unknown words, English words, and unfinished prefixes without an exact/contextual match
+//   commit literally as typed instead of being silently rewritten into unrelated French words.
+- (NSString *)resolvedTextForAutoCommitWithLearning:(BOOL *)shouldLearn {
+    NSString *original = [self originalBuffer];
+    if (_hasNavigatedCandidates && [self composedBuffer].length > 0) {
+        if (shouldLearn)
+            *shouldLearn = YES;
+        return [self composedBuffer];
+    }
+    [self ensureCandidatesUpToDate];
+    if (shouldLearn)
+        *shouldLearn = NO;
+    if (_autoCommitDefault && _candidates.count > 0) {
+        return _candidates.firstObject;
+    }
+    return original;
+}
+
+- (void)commitText:(NSString *)text
+    withTrailingSpace:(BOOL)addSpace
+       recordLearning:(BOOL)recordLearning
+               client:(id)sender {
+    NSString *original = [self originalBuffer];
+    if (text.length == 0)
+        text = original;
+
+    if (recordLearning && original.length > 0) {
+        [engine recordWordSelection:text forInput:original];
+    }
+    [self recordCommittedWord:text];
+
+    NSString *output = text;
+    if (addSpace && output.length > 0) {
+        unichar firstChar = [output characterAtIndex:0];
+        unichar lastChar = [output characterAtIndex:output.length - 1];
+        if (![[NSCharacterSet decimalDigitCharacterSet] characterIsMember:firstChar] &&
+            lastChar != '\'' && lastChar != 0x2019) {
+            output = [NSString stringWithFormat:@"%@ ", output];
+        }
+    }
+
+    _swallowNextSpaceAfterPunctuation = NO;
+    [sender insertText:output replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+    [self reset];
+}
+
 - (BOOL)onKeyEvent:(NSEvent *)event client:(id)sender {
     _currentClient = sender;
     NSInteger keyCode = event.keyCode;
     NSString *characters = event.characters;
 
     NSString *bufferedText = [self originalBuffer];
-    bool hasBufferedText = bufferedText && bufferedText.length > 0;
+    BOOL hasBufferedText = bufferedText && bufferedText.length > 0;
 
-    if (keyCode == KEY_DELETE) {
-        if (hasBufferedText) {
+    if (keyCode == KEY_DELETE || keyCode == KEY_FORWARD_DELETE) {
+        _swallowNextSpaceAfterPunctuation = NO;
+        if (hasBufferedText && keyCode == KEY_DELETE) {
             return [self deleteBackward:sender];
         }
-
+        if (hasBufferedText) {
+            [self commitComposition:sender];
+        }
         return NO;
     }
 
     if (keyCode == KEY_SPACE) {
         if (hasBufferedText) {
-            [self commitComposition:sender];
+            BOOL shouldLearn = NO;
+            NSString *target = [self resolvedTextForAutoCommitWithLearning:&shouldLearn];
+            BOOL addSpace = [preference boolForKey:@"commitWordWithSpace"];
+            [self commitText:target withTrailingSpace:addSpace recordLearning:shouldLearn client:sender];
+            return YES;
+        }
+        if (_swallowNextSpaceAfterPunctuation) {
+            _swallowNextSpaceAfterPunctuation = NO;
             return YES;
         }
         return NO;
     }
 
-    if (keyCode == KEY_RETURN) {
+    if (keyCode == KEY_RETURN || keyCode == KEY_KEYPAD_ENTER) {
+        _swallowNextSpaceAfterPunctuation = NO;
         if (hasBufferedText) {
-            [self commitCompositionWithoutSpace:sender];
+            // Plan A: Return commits raw literal input unless the user explicitly navigated
+            // the candidate list with the arrow keys.
+            if (_hasNavigatedCandidates && [self composedBuffer].length > 0) {
+                [self commitText:[self composedBuffer] withTrailingSpace:NO recordLearning:YES client:sender];
+            } else {
+                [self commitText:[self originalBuffer] withTrailingSpace:NO recordLearning:NO client:sender];
+            }
             return YES;
         }
+        [self resetContext];
         return NO;
     }
 
     if (keyCode == KEY_ESC) {
-        [self cancelComposition];
-        [sender insertText:@""];
+        _swallowNextSpaceAfterPunctuation = NO;
+        // Only intercept Escape while composing or showing candidates; never swallow global
+        // Escape in editors/dialogs or overwrite an active document selection when idle.
+        if (!hasBufferedText && ![sharedCandidates isVisible]) {
+            return NO;
+        }
+        if (sender) {
+            [sender setMarkedText:@""
+                   selectionRange:NSMakeRange(0, 0)
+                 replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+        } else if ([self server]) {
+            [self cancelComposition];
+        }
         [self reset];
-        [self resetContext];
-        return YES;
-    }
-
-    if (characters.length == 0)
-        return NO;
-
-    unichar ch = [characters characterAtIndex:0];
-    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) {
-        [self originalBufferAppend:characters client:sender];
-
-        [sharedCandidates updateCandidates];
-        [sharedCandidates show:kIMKLocateCandidatesBelowHint];
         return YES;
     }
 
     BOOL isCandidatesVisible = [sharedCandidates isVisible];
-    if (isCandidatesVisible) {
+    if (isCandidatesVisible && hasBufferedText) {
         if (keyCode == KEY_ARROW_DOWN) {
             _hasNavigatedCandidates = YES;
             [sharedCandidates moveDown:self];
@@ -128,53 +272,99 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
             _currentCandidateIndex = MAX(_currentCandidateIndex - 1, 1);
             return YES;
         }
-    }
 
-    if ([[NSCharacterSet decimalDigitCharacterSet] characterIsMember:ch]) {
-        if (!hasBufferedText) {
-            [self appendToComposedBuffer:characters];
-            [self commitCompositionWithoutSpace:sender];
+        if (keyCode == KEY_PAGE_DOWN) {
+            _hasNavigatedCandidates = YES;
+            [sharedCandidates pageDown:self];
             return YES;
         }
 
-        if (isCandidatesVisible) { // use 1~9 digital numbers as selection keys
-            NSInteger pressedNumber = characters.integerValue;
-            NSInteger pageSize = 9;
-            if (pressedNumber < 1 || pressedNumber > pageSize)
-                return YES;
+        if (keyCode == KEY_PAGE_UP) {
+            _hasNavigatedCandidates = YES;
+            [sharedCandidates pageUp:self];
+            return YES;
+        }
+    }
 
-            NSInteger selectedCandidateIndex = MAX(_currentCandidateIndex - 1, 0);
-            NSInteger pageStartIndex = (selectedCandidateIndex / pageSize) * pageSize;
-            NSInteger candidateIndex = pageStartIndex + pressedNumber - 1;
-            if (candidateIndex >= (NSInteger)_candidates.count)
-                return YES;
-
-            NSString *candidate = _candidates[candidateIndex];
-            [self cancelComposition];
-            [self setComposedBuffer:candidate];
-            [self setOriginalBuffer:candidate];
+    // Navigation keys that move the caret out of the current word must commit the active
+    // buffer first so marked text is never left dangling at the old cursor position.
+    if (keyCode == KEY_TAB || keyCode == KEY_ARROW_LEFT || keyCode == KEY_ARROW_RIGHT ||
+        keyCode == KEY_HOME || keyCode == KEY_END) {
+        _swallowNextSpaceAfterPunctuation = NO;
+        if (hasBufferedText) {
             [self commitComposition:sender];
-            return YES;
         }
+        if (keyCode != KEY_TAB) {
+            [self resetContext];
+        }
+        return NO;
     }
 
-    if (hasBufferedText && [self isFrenchApostrophe:characters]) {
-        // Extend the composition instead of committing immediately, so typing straight
-        // through an elision (e.g. "c" + "'" + "est") keeps showing candidates for the
-        // whole thing rather than dropping "c'" into the document and starting over.
-        [self originalBufferAppend:@"’" client:sender];
+    if (characters.length == 0)
+        return NO;
+
+    unichar ch = [characters characterAtIndex:0];
+    if (IsFrenchInputLetter(ch)) {
+        _swallowNextSpaceAfterPunctuation = NO;
+        [self originalBufferAppend:characters client:sender];
+
         [sharedCandidates updateCandidates];
         [sharedCandidates show:kIMKLocateCandidatesBelowHint];
         return YES;
     }
 
-    if ([[NSCharacterSet punctuationCharacterSet] characterIsMember:ch] || [[NSCharacterSet symbolCharacterSet] characterIsMember:ch]) {
+    if ([[NSCharacterSet decimalDigitCharacterSet] characterIsMember:ch]) {
+        _swallowNextSpaceAfterPunctuation = NO;
+        if (!hasBufferedText) {
+            return NO;
+        }
+
+        if (isCandidatesVisible) {
+            [self ensureCandidatesUpToDate];
+            NSInteger pressedNumber = characters.integerValue;
+            NSInteger pageSize = 9;
+            if (pressedNumber >= 1 && pressedNumber <= pageSize) {
+                NSInteger selectedCandidateIndex = MAX(_currentCandidateIndex - 1, 0);
+                NSInteger pageStartIndex = (selectedCandidateIndex / pageSize) * pageSize;
+                NSInteger candidateIndex = pageStartIndex + pressedNumber - 1;
+                if (candidateIndex < (NSInteger)_candidates.count) {
+                    NSString *candidate = _candidates[candidateIndex];
+                    BOOL addSpace = [preference boolForKey:@"commitWordWithSpace"];
+                    if ([self server]) {
+                        [self cancelComposition];
+                    }
+                    [self commitText:candidate withTrailingSpace:addSpace recordLearning:YES client:sender];
+                    return YES;
+                }
+            }
+        }
+
+        // Never swallow digits that don't correspond to an active candidate slot (such as 0,
+        // or 8 when only 2 candidates exist): commit the word literally and append the digit.
+        NSString *literalWithDigit = [[self originalBuffer] stringByAppendingString:characters];
+        [self commitText:literalWithDigit withTrailingSpace:NO recordLearning:NO client:sender];
+        return YES;
+    }
+
+    if (hasBufferedText && ([self isFrenchApostrophe:characters] || [characters isEqualToString:@"-"])) {
+        _swallowNextSpaceAfterPunctuation = NO;
+        NSString *extension = [characters isEqualToString:@"-"] ? @"-" : @"’";
+        [self originalBufferAppend:extension client:sender];
+        [sharedCandidates updateCandidates];
+        [sharedCandidates show:kIMKLocateCandidatesBelowHint];
+        return YES;
+    }
+
+    if ([[NSCharacterSet punctuationCharacterSet] characterIsMember:ch] ||
+        [[NSCharacterSet symbolCharacterSet] characterIsMember:ch]) {
+        _swallowNextSpaceAfterPunctuation = NO;
         if (hasBufferedText) {
             [self commitFrenchPunctuation:characters client:sender];
             return YES;
         }
     }
 
+    _swallowNextSpaceAfterPunctuation = NO;
     return NO;
 }
 
@@ -183,23 +373,47 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
 }
 
 - (void)commitFrenchPunctuation:(NSString *)punctuation client:(id)sender {
-    NSString *text = [self composedBuffer];
+    NSString *original = [self originalBuffer];
+    BOOL isTechnical = IsTechnicalLiteralPunctuation(punctuation) ||
+                       ([punctuation isEqualToString:@":"] && IsURISchemeOrHostPrefix(original));
+
+    BOOL shouldLearn = NO;
+    NSString *text = nil;
+    if (_hasNavigatedCandidates && [self composedBuffer].length > 0) {
+        text = [self composedBuffer];
+        shouldLearn = YES;
+    } else if (isTechnical) {
+        text = original;
+    } else {
+        text = [self resolvedTextForAutoCommitWithLearning:&shouldLearn];
+    }
     if (text.length == 0)
-        text = [self originalBuffer];
+        text = original;
+
+    if (shouldLearn && original.length > 0) {
+        [engine recordWordSelection:text forInput:original];
+    }
     [self recordCommittedWord:text];
 
     NSSet *spacedPunctuation = [NSSet setWithArray:@[ @";", @":", @"!", @"?" ]];
     NSSet *sentenceEndings = [NSSet setWithArray:@[ @".", @"!", @"?" ]];
-    if ([spacedPunctuation containsObject:punctuation]) {
+    BOOL insertedTrailingSpace = NO;
+
+    if (!isTechnical && [spacedPunctuation containsObject:punctuation]) {
         text = [NSString stringWithFormat:@"%@\u202F%@ ", text, punctuation];
-    } else if ([punctuation isEqualToString:@","] || [punctuation isEqualToString:@"."]) {
+        insertedTrailingSpace = YES;
+    } else if ([punctuation isEqualToString:@","]) {
         text = [NSString stringWithFormat:@"%@%@ ", text, punctuation];
+        insertedTrailingSpace = YES;
     } else {
+        // Periods (".") and technical symbols do not force a trailing space so filenames
+        // ("README.md"), domains ("github.com"), emails, and line-final sentences work cleanly.
         text = [text stringByAppendingString:punctuation];
     }
 
     [sender insertText:text replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
     [self reset];
+    _swallowNextSpaceAfterPunctuation = insertedTrailingSpace;
     if ([sentenceEndings containsObject:punctuation])
         [self resetContext];
 }
@@ -208,11 +422,13 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
     NSMutableString *originalText = [self originalBuffer];
 
     if (originalText.length > 0) {
-        NSString *convertedString = [originalText substringToIndex:originalText.length - 1];
+        NSRange lastCharRange = [originalText rangeOfComposedCharacterSequenceAtIndex:originalText.length - 1];
+        NSString *convertedString = [originalText substringToIndex:lastCharRange.location];
         _insertionIndex = convertedString.length;
 
         [self setComposedBuffer:convertedString];
         [self setOriginalBuffer:convertedString];
+        _candidatesSnapshotInput = nil;
 
         [self showPreeditString:convertedString];
 
@@ -227,44 +443,21 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
     return NO;
 }
 
+// Invoked by macOS InputMethodKit when focus leaves the active text field (e.g. mouse click
+// elsewhere or app switch). Commits cleanly without appending an unwanted trailing space.
 - (void)commitComposition:(id)sender {
-    NSString *text = [self composedBuffer];
-
-    if (text == nil || text.length == 0) {
-        text = [self originalBuffer];
-    }
-
-    [engine recordWordSelection:text forInput:[self originalBuffer]];
-    [self recordCommittedWord:text];
-
-    BOOL commitWordWithSpace = [preference boolForKey:@"commitWordWithSpace"];
-
-    if (commitWordWithSpace && text.length > 0) {
-        unichar firstChar = [text characterAtIndex:0];
-        unichar lastChar = [text characterAtIndex:text.length - 1];
-        if (![[NSCharacterSet decimalDigitCharacterSet] characterIsMember:firstChar] && lastChar != '\'' && lastChar != 0x2019) {
-            text = [NSString stringWithFormat:@"%@ ", text];
-        }
-    }
-
-    [sender insertText:text replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
-
-    [self reset];
+    if ([self originalBuffer].length == 0 && [self composedBuffer].length == 0)
+        return;
+    BOOL shouldLearn = NO;
+    NSString *target = [self resolvedTextForAutoCommitWithLearning:&shouldLearn];
+    [self commitText:target withTrailingSpace:NO recordLearning:shouldLearn client:(sender ?: _currentClient)];
+    [self resetContext];
 }
 
 - (void)commitCompositionWithoutSpace:(id)sender {
-    NSString *text = [self composedBuffer];
-
-    if (text == nil || text.length == 0) {
-        text = [self originalBuffer];
-    }
-
-    [engine recordWordSelection:text forInput:[self originalBuffer]];
-    [self recordCommittedWord:text];
-
-    [sender insertText:text replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
-
-    [self reset];
+    BOOL shouldLearn = NO;
+    NSString *target = [self resolvedTextForAutoCommitWithLearning:&shouldLearn];
+    [self commitText:target withTrailingSpace:NO recordLearning:shouldLearn client:sender];
 }
 
 - (void)reset {
@@ -273,6 +466,9 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
     _insertionIndex = 0;
     _currentCandidateIndex = 1;
     _hasNavigatedCandidates = NO;
+    _autoCommitDefault = NO;
+    _candidatesSnapshotInput = nil;
+    _swallowNextSpaceAfterPunctuation = NO;
     [sharedCandidates clearSelection];
     [sharedCandidates hide];
     _candidates = [[NSMutableArray alloc] init];
@@ -296,7 +492,7 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
         _recentWords = [[NSMutableArray alloc] init];
     NSString *trimmed = [word stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSString *normalized = [[trimmed lowercaseString] stringByReplacingOccurrencesOfString:@"’" withString:@"'"];
-    NSSet *elidedPrefixes = [NSSet setWithArray:@[ @"c'", @"d'", @"j'", @"l'", @"m'", @"n'", @"qu'", @"s'", @"t'" ]];
+    NSSet *elidedPrefixes = [NSSet setWithArray:@[ @"c'", @"d'", @"j'", @"l'", @"m'", @"n'", @"qu'", @"s'", @"t'", @"jusqu'", @"lorsqu'", @"puisqu'" ]];
     if ([elidedPrefixes containsObject:normalized]) {
         [_recentWords addObject:normalized];
         while (_recentWords.count > MAX_RECENT_WORDS)
@@ -308,11 +504,21 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
     if (trimmed.length == 0)
         return;
 
-    // French elisions such as j’aime and qu’il are one lexical context item.
+    // Multi-word committed expressions (such as "parce que", "bien sûr", "tout à fait")
+    // should record each lexical token in order.
+    if ([trimmed containsString:@" "]) {
+        for (NSString *part in [trimmed componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]) {
+            if (part.length > 0)
+                [self recordCommittedWord:part];
+        }
+        return;
+    }
+
+    // French elisions (j’aime, qu’il) and hyphenated compounds (peut-être) are single lexical context items.
     NSCharacterSet *letters = [NSCharacterSet letterCharacterSet];
     for (NSInteger i = 0; i < (NSInteger)trimmed.length; i++) {
         unichar character = [trimmed characterAtIndex:i];
-        if (![letters characterIsMember:character] && character != '\'' && character != 0x2019)
+        if (![letters characterIsMember:character] && character != '\'' && character != 0x2019 && character != '-')
             return;
     }
 
@@ -335,7 +541,7 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
 
 - (void)setComposedBuffer:(NSString *)string {
     NSMutableString *buffer = [self composedBuffer];
-    [buffer setString:string];
+    [buffer setString:string ?: @""];
 }
 
 - (NSMutableString *)originalBuffer {
@@ -347,7 +553,8 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
 
 - (void)setOriginalBuffer:(NSString *)input {
     NSMutableString *buffer = [self originalBuffer];
-    [buffer setString:input];
+    [buffer setString:input ?: @""];
+    _candidatesSnapshotInput = nil;
 }
 
 - (void)showPreeditString:(NSString *)input {
@@ -371,7 +578,8 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
 - (void)originalBufferAppend:(NSString *)input client:(id)sender {
     NSMutableString *buffer = [self originalBuffer];
     [buffer appendString:input];
-    _insertionIndex++;
+    _candidatesSnapshotInput = nil;
+    _insertionIndex = buffer.length;
     [self showPreeditString:buffer];
 }
 
@@ -382,44 +590,16 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
 
 - (NSArray *)candidates:(id)sender {
     NSString *originalInput = [self originalBuffer];
-
-    NSArray *candidateList = [engine getFrenchCandidates:originalInput];
-
-    // A one- or two-letter prefix matches far too many conjugated forms across too many
-    // different verbs to usefully narrow anything down: with only "mo" typed after "je",
-    // the highest-frequency verb overall ("mourir" -> "meurs") can outrank the verb the
-    // user was actually typing towards ("monter" -> "monte"), since frequency is the only
-    // thing left to break the tie once tense and subject already match. Frequency-ranked
-    // dictionary words stay in charge until there's at least a three-letter prefix, which
-    // is long enough to meaningfully narrow the field (see testContextConjugationStillLeadsForPrefix).
-    NSString *ctx = [self recentContext];
-    if (ctx && originalInput.length > 2) {
-        NSArray *conjugations = [engine getFrenchConjugations:originalInput context:ctx maxResults:8];
-        NSArray *predictions = [engine predictFrenchWordsForContext:ctx prefixFilter:originalInput maxResults:5];
-        if (conjugations.count > 0 || predictions.count > 0) {
-            NSString *firstCandidate = candidateList.firstObject;
-            BOOL firstCandidateIsExact = firstCandidate.length > 0 &&
-                [[engine normalizeFrenchText:firstCandidate] isEqualToString:[engine normalizeFrenchText:originalInput]];
-            NSArray *exactMatch = firstCandidateIsExact ? @[ firstCandidate ] : @[];
-            NSArray *remainingCandidates = firstCandidateIsExact && candidateList.count > 1
-                ? [candidateList subarrayWithRange:NSMakeRange(1, candidateList.count - 1)]
-                : candidateList;
-            NSArray *rankedGroups = firstCandidateIsExact
-                ? @[ exactMatch, predictions, remainingCandidates, conjugations ]
-                : @[ conjugations, predictions, remainingCandidates ];
-            NSArray *result = [engine mergeFrenchCandidateGroups:rankedGroups
-                                                          maxResults:50];
-            _candidates = [NSMutableArray arrayWithArray:result];
-            _currentCandidateIndex = 1;
-            _hasNavigatedCandidates = NO;
-            return result;
-        }
-    }
-
-    _candidates = [NSMutableArray arrayWithArray:candidateList];
+    BOOL autoCommit = NO;
+    NSArray *result = [engine getFrenchCandidates:originalInput
+                                          context:[self recentContext]
+                                autoCommitDefault:&autoCommit];
+    _candidates = [NSMutableArray arrayWithArray:result];
+    _autoCommitDefault = autoCommit;
+    _candidatesSnapshotInput = [originalInput copy];
     _currentCandidateIndex = 1;
     _hasNavigatedCandidates = NO;
-    return candidateList;
+    return result;
 }
 
 - (void)candidateSelectionChanged:(NSAttributedString *)candidateString {
@@ -429,11 +609,6 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
     if (selectedIndex != NSNotFound)
         _currentCandidateIndex = (NSInteger)selectedIndex + 1;
 
-    // IMKCandidates fires this the instant a fresh list appears too, auto-highlighting the
-    // first entry - not just when the user actually moves the selection. Previewing that
-    // in the document itself would silently rewrite "cont" into "continue" before anyone
-    // asked for it. Only show the highlighted candidate inline once arrow-key navigation
-    // has actually happened; otherwise leave the marked text as what was really typed.
     if (_hasNavigatedCandidates)
         [self showPreeditString:candidateString.string];
 
@@ -442,24 +617,43 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
 
 - (void)candidateSelected:(NSAttributedString *)candidateString {
     [self _updateComposedBuffer:candidateString];
-
-    [self commitComposition:_currentClient];
+    BOOL addSpace = [preference boolForKey:@"commitWordWithSpace"];
+    [self commitText:candidateString.string withTrailingSpace:addSpace recordLearning:YES client:_currentClient];
 }
 
 - (void)_updateComposedBuffer:(NSAttributedString *)candidateString {
     [self setComposedBuffer:candidateString.string];
 }
 
+- (void)applyKeyboardLayoutForClient:(id)sender {
+    if (!sender)
+        return;
+    NSString *layoutPref = [preference stringForKey:@"keyboardLayout"] ?: @"us";
+    static NSDictionary<NSString *, NSString *> *layoutMap;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        layoutMap = @{
+            @"us" : @"com.apple.keylayout.US",
+            @"french" : @"com.apple.keylayout.French",
+            @"french-pc" : @"com.apple.keylayout.French-PC",
+            @"swiss-french" : @"com.apple.keylayout.SwissFrench",
+            @"canadian-french" : @"com.apple.keylayout.CanadianFrench-PC",
+        };
+    });
+    NSString *layoutIdentifier = layoutMap[layoutPref];
+    if (layoutIdentifier) {
+        [sender overrideKeyboardWithKeyboardNamed:layoutIdentifier];
+    }
+}
+
 - (void)activateServer:(id)sender {
-    [sender overrideKeyboardWithKeyboardNamed:@"com.apple.keylayout.US"];
+    _currentClient = sender;
+    [self applyKeyboardLayoutForClient:sender];
 
     _currentCandidateIndex = 1;
     _candidates = [[NSMutableArray alloc] init];
     _recentWords = [[NSMutableArray alloc] init];
 
-    // activateServer: fires every time the user switches back into this input source, which
-    // happens constantly in normal use - the preferences page's "Mode d'emploi" section
-    // should only pop up unprompted the very first time, not on every switch.
     if (![preference boolForKey:@"hasShownOnboarding"]) {
         [preference setBool:YES forKey:@"hasShownOnboarding"];
         [self showIMEPreferences:sender];
@@ -479,11 +673,12 @@ static const KeyCode KEY_RETURN = 36, KEY_SPACE = 49, KEY_DELETE = 51, KEY_ESC =
 }
 
 - (void)showIMEPreferences:(id)sender {
-    [self openUrl:@"http://localhost:62718/index.html"];
+    NSUInteger port = [WebServer sharedServer].port ?: 62718;
+    [self openUrl:[NSString stringWithFormat:@"http://localhost:%lu/index.html", (unsigned long)port]];
 }
 
 - (void)clickAbout:(NSMenuItem *)sender {
-    [self openUrl:@"https://github.com/jinyanshao/Plume-Francaise"];
+    [self openUrl:@"https://github.com/JinyanShao/Plume-Francaise"];
 }
 
 - (void)openUrl:(NSString *)url {

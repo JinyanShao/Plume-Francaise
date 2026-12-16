@@ -14,6 +14,9 @@
     NSEventType _lastEventType;
     NSMutableArray<NSString *> *_recentWords;
     BOOL _hasNavigatedCandidates;
+    BOOL _autoCommitDefault;
+    NSString *_candidatesSnapshotInput;
+    BOOL _swallowNextSpaceAfterPunctuation;
 }
 
 - (NSMutableString *)composedBuffer;
@@ -24,5 +27,6 @@
 - (NSString *)recentContext;
 - (void)recordCommittedWord:(NSString *)word;
 - (void)resetContext;
+- (void)applyKeyboardLayoutForClient:(id)sender;
 
 @end

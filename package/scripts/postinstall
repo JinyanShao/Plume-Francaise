@@ -1,22 +1,29 @@
 #!/bin/bash
 
-login_user=$(/usr/bin/stat -f%Su /dev/console)
-login_uid=$(/usr/bin/id -u "${login_user}")
+set -euo pipefail
+
+login_user=$(/usr/bin/stat -f%Su /dev/console || true)
 app_path="/Library/Input Methods/Plume-Francaise.app"
 
-pkill -9 PlumeFrancaise 2>/dev/null || true
-sleep 1
-pkill -9 PlumeFrancaise 2>/dev/null || true
+pkill -TERM -f "Plume-Francaise.app/Contents/MacOS/PlumeFrancaise" 2>/dev/null || true
+sleep 0.5
+pkill -KILL -f "Plume-Francaise.app/Contents/MacOS/PlumeFrancaise" 2>/dev/null || true
 
-launchctl asuser "${login_uid}" sudo -u "${login_user}" killall -HUP cfprefsd 2>/dev/null || true
-launchctl asuser "${login_uid}" sudo -u "${login_user}" \
-    "${app_path}/Contents/MacOS/PlumeFrancaise" --deactivate 2>/dev/null || true
+if [ -n "${login_user}" ] && [ "${login_user}" != "root" ]; then
+    login_uid=$(/usr/bin/id -u "${login_user}")
+    user_home=$(/usr/bin/dscl . -read "/Users/${login_user}" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)
 
-launchctl asuser "${login_uid}" sudo -u "${login_user}" killall -HUP cfprefsd 2>/dev/null || true
-sleep 1
+    # Remove any older per-user manual installation so macOS doesn't run two competing
+    # Plume-Francaise.app copies from /Library/Input Methods and ~/Library/Input Methods.
+    if [ -n "${user_home}" ] && [ -d "${user_home}/Library/Input Methods/Plume-Francaise.app" ]; then
+        rm -rf "${user_home}/Library/Input Methods/Plume-Francaise.app"
+    fi
 
-launchctl asuser "${login_uid}" sudo -u "${login_user}" \
-    "${app_path}/Contents/MacOS/PlumeFrancaise" --install
-launchctl asuser "${login_uid}" sudo -u "${login_user}" killall -HUP cfprefsd 2>/dev/null || true
+    launchctl asuser "${login_uid}" sudo -u "${login_user}" \
+        "${app_path}/Contents/MacOS/PlumeFrancaise" --deactivate 2>/dev/null || true
+    sleep 0.5
+    launchctl asuser "${login_uid}" sudo -u "${login_user}" \
+        "${app_path}/Contents/MacOS/PlumeFrancaise" --install 2>/dev/null || true
+fi
 
-echo "Plume Française registered and activated successfully" > /tmp/PlumeFrancaise-postinstall
+logger -t PlumeFrancaise "Plume Française registered and activated successfully" 2>/dev/null || true

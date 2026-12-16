@@ -2,10 +2,28 @@
 
 Toutes les modifications importantes sont documentées dans ce fichier.
 
-## Non publié
+## 1.2.0 — 16 décembre 2026
 
 ### Ajouts
 
+- Validation intelligente (« Plan A ») : `Espace` complète automatiquement les accents,
+  les élisions, les composés et les accords reconnus sans jamais déformer les mots anglais,
+  les identifiants techniques ou les préfixes inachevés ; `Retour` insère directement la
+  saisie brute telle qu'elle a été tapée (ou valide sans espace un candidat sélectionné aux
+  flèches)
+- Choix de la disposition du clavier dans le menu de saisie (« Clavier ») et la page de
+  préférences : `QWERTY (US)` par défaut, `AZERTY (Français — Mac / PC)`, `QWERTZ (Suisse)`,
+  `QWERTY (Canada)` ou conservation du clavier actuel du système, avec prise en charge des
+  lettres accentuées tapées directement en cours de mot
+- Enrichissement du dictionnaire et des n-grammes contextuels : ajout des noms propres
+  courants (`France`, `Paris`, `Europe`, `Québec`, grandes villes francophones, noms
+  scientifiques classiques tels que `Chasles`, `Fourier`, `Laplace`…), des composés tapés
+  sans ponctuation (`aujourdhui` → `aujourd’hui`, `peutetre` → `peut-être`…) et de la
+  désambiguïsation contextuelle des mots courts (`il a` / `il y a` contre `à`, `d'où`,
+  `j'ai dû`, `bien sûr`)
+- Prise en charge de la compilation Universal (`arm64` + `x86_64`), de l'empaquetage `.pkg`
+  et de la suite de tests directement avec les Command Line Tools d'Apple, sans exiger
+  l'installation complète de Xcode
 - Page de préférences entièrement en français (elle était passée en anglais lors d'un
   ajout précédent sans que le changement soit annoncé)
 - La première fois que Plume Française est activée, la page de préférences s'ouvre
@@ -16,12 +34,9 @@ Toutes les modifications importantes sont documentées dans ce fichier.
   préférences ; les deux surfaces partagent le même réglage et restent synchronisées.
   Les intitulés du menu (« Préférences », « À propos ») sont passés en français au
   passage, pour rester cohérents avec le reste
-- Apprentissage personnel : le mot effectivement validé pour une saisie donnée est retenu
-  localement, et proposé en priorité la prochaine fois que la même saisie revient, sans
-  rien à configurer (contrairement aux substitutions manuelles) ; un choix isolé ne suffit
-  pas à l'apprendre, il faut qu'il se répète au moins une fois. Une substitution manuelle
-  reste toujours prioritaire sur un choix appris. Section « Apprentissage personnel » dans
-  la page de préférences pour tout réinitialiser
+- Apprentissage personnel : seuls les candidats explicitement choisis par l'utilisateur
+  (aux flèches ou avec `1–9`) sont mémorisés localement après répétition, avec normalisation
+  de la casse en début de phrase
 - Préférence « Grammaire » dans la page de préférences pour indiquer son propre genre
   (masculin, féminin ou non précisé) ; quand « je », « tu » ou « on » est le sujet d'un
   temps composé avec l'auxiliaire être, le participe proposé s'accorde désormais au
@@ -34,6 +49,26 @@ Toutes les modifications importantes sont documentées dans ce fichier.
   indirect comme « lui »/« leur » ne déclenche jamais cet accord
 
 ### Corrections
+
+- Restauration des accents sur le mot qui suit une élision (`cetait` / `c'etait` →
+  `c’était`, `lecole` / `l'ecole` → `l’école`, `detre` → `d’être`, `jespere` → `j’espère`)
+  et filtrage phonologique empêchant les fausses élisions devant consonne ou fragment rare
+  (`ts`, `tion`, `shi`)
+- La touche `Échap` n'est plus interceptée globalement lorsque aucune composition n'est en
+  cours et n'efface plus le texte sélectionné dans l'application active
+- Optimisation majeure des performances à chaque frappe : activation des recherches SQLite
+  indexées (`PRAGMA case_sensitive_like = ON`) et calcul C++ borné de la distance de
+  Damerau-Levenshtein (~20× plus rapide, sans balayage complet des 125 000 entrées)
+- Correction des icônes de l'application et de la barre des menus dans `Info.plist`
+  (`PlumeFrancaise.icns` / `PlumeFrancaise.png`)
+- Protection des noms de fichiers (`README.md`), domaines (`github.com`) et schémas d'URL
+  (`https:`) contre l'insertion automatique d'espaces de ponctuation, et absorption du
+  double espace après une ponctuation déjà espacée
+- Limitation de la portée du pronom sujet afin qu'une préposition ou un groupe nominal
+  intermédiaire (`je suis dans …`) ne force plus des formes verbales conjuguées sur les
+  noms suivants
+- Isolation complète des tests automatisés (port local éphémère, base SQLite temporaire et
+  `NSUserDefaults` dédiés) afin de ne plus arrêter ni modifier l'instance installée
 
 - Suppression de l'entrée de menu « Upgrade », restée sans aucune action associée
   depuis toujours (elle ne faisait rien au clic) ; la mise à jour se fait déjà via la
