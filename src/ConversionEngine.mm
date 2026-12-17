@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <sqlite3.h>
+#include <sys/stat.h>
 #include <vector>
 
 extern NSUserDefaults *preference;
@@ -325,6 +326,8 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
 @implementation ConversionEngine {
     FMDatabaseQueue *_frenchDbQueue;
     FMDatabaseQueue *_subDbQueue;
+    NSString *_frenchDatabasePath;
+    ino_t _frenchDatabaseInode;
 }
 
 + (instancetype)sharedEngine {
@@ -364,6 +367,57 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
     return self;
 }
 
+- (void)openFrenchDatabaseQueueAtPath:(NSString *)path {
+    if (path.length == 0)
+        return;
+    struct stat st;
+    if (stat(path.fileSystemRepresentation, &st) == 0) {
+        _frenchDatabaseInode = st.st_ino;
+    }
+
+    // Open the static bundled dictionary with immutable=1 URI so SQLite skips per-query
+    // filesystem lock/stat checks and never fails with SQLITE_IOERR if an installer updates
+    // the app bundle on disk while an older IME process is still handling events.
+    NSString *immutableURI = [[NSURL fileURLWithPath:path].absoluteString stringByAppendingString:@"?immutable=1"];
+    FMDatabaseQueue *newQueue = nil;
+    if (immutableURI.length > 0) {
+        newQueue = [FMDatabaseQueue databaseQueueWithPath:immutableURI
+                                                    flags:(SQLITE_OPEN_READONLY | SQLITE_OPEN_URI)];
+    }
+    if (!newQueue) {
+        newQueue = [FMDatabaseQueue databaseQueueWithPath:path flags:SQLITE_OPEN_READONLY];
+    }
+    if (!newQueue) {
+        newQueue = [FMDatabaseQueue databaseQueueWithPath:path];
+    }
+    [newQueue inDatabase:^(FMDatabase *db) {
+        db.shouldCacheStatements = YES;
+        [db executeUpdate:@"PRAGMA case_sensitive_like = ON"];
+        [db executeUpdate:@"PRAGMA temp_store = MEMORY"];
+        FMResultSet *mmapRes = [db executeQuery:@"PRAGMA mmap_size = 33554432"];
+        while ([mmapRes next]) {
+        }
+        [mmapRes close];
+    }];
+
+    FMDatabaseQueue *oldQueue = _frenchDbQueue;
+    _frenchDbQueue = newQueue;
+    if (oldQueue) {
+        [oldQueue close];
+    }
+}
+
+- (void)ensureFrenchDatabaseCurrent {
+    if (_frenchDatabasePath.length == 0)
+        return;
+    struct stat st;
+    if (stat(_frenchDatabasePath.fileSystemRepresentation, &st) == 0 && st.st_size > 0) {
+        if (!_frenchDbQueue || (_frenchDatabaseInode != 0 && st.st_ino != _frenchDatabaseInode)) {
+            [self openFrenchDatabaseQueueAtPath:_frenchDatabasePath];
+        }
+    }
+}
+
 - (void)initFrenchDatabaseWithPath:(NSString *)explicitPath {
     NSString *path = explicitPath;
     if (path.length == 0)
@@ -374,16 +428,8 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         NSLog(@"[PlumeFrancaise] French dictionary not found");
         return;
     }
-    _frenchDbQueue = [FMDatabaseQueue databaseQueueWithPath:path flags:SQLITE_OPEN_READONLY];
-    if (!_frenchDbQueue) {
-        _frenchDbQueue = [FMDatabaseQueue databaseQueueWithPath:path];
-    }
-    [_frenchDbQueue inDatabase:^(FMDatabase *db) {
-        db.shouldCacheStatements = YES;
-        [db executeUpdate:@"PRAGMA case_sensitive_like = ON"];
-        [db executeUpdate:@"PRAGMA temp_store = MEMORY"];
-        [db executeQuery:@"PRAGMA mmap_size = 33554432"];
-    }];
+    _frenchDatabasePath = [path copy];
+    [self openFrenchDatabaseQueueAtPath:_frenchDatabasePath];
 }
 
 - (void)initSubstitutionDatabaseWithPath:(NSString *)explicitPath {
@@ -422,7 +468,10 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
     _subDbQueue = [FMDatabaseQueue databaseQueueWithPath:dbPath];
     [_subDbQueue inDatabase:^(FMDatabase *db) {
         db.shouldCacheStatements = YES;
-        [db executeQuery:@"PRAGMA journal_mode = WAL"];
+        FMResultSet *walRes = [db executeQuery:@"PRAGMA journal_mode = WAL"];
+        while ([walRes next]) {
+        }
+        [walRes close];
         [db executeUpdate:@"PRAGMA synchronous = NORMAL"];
         if (![db executeUpdate:@"CREATE TABLE IF NOT EXISTS substitutions (key TEXT PRIMARY KEY, value TEXT)"])
             NSLog(@"[PlumeFrancaise] Failed to create substitutions table: %@", db.lastError);
@@ -1216,6 +1265,7 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
                autoCommitDefault:(BOOL *)autoCommitDefault {
     if (autoCommitDefault)
         *autoCommitDefault = NO;
+    [self ensureFrenchDatabaseCurrent];
     if (!_frenchDbQueue || originalInput.length == 0)
         return originalInput.length > 0 ? @[ originalInput ] : @[];
 

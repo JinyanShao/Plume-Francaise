@@ -5,16 +5,12 @@ set -euo pipefail
 login_user=$(/usr/bin/stat -f%Su /dev/console || true)
 app_path="/Library/Input Methods/Plume-Francaise.app"
 
-pkill -TERM -f "Plume-Francaise.app/Contents/MacOS/PlumeFrancaise" 2>/dev/null || true
-sleep 0.5
-pkill -KILL -f "Plume-Francaise.app/Contents/MacOS/PlumeFrancaise" 2>/dev/null || true
-
 if [ -n "${login_user}" ] && [ "${login_user}" != "root" ]; then
     login_uid=$(/usr/bin/id -u "${login_user}")
     user_home=$(/usr/bin/dscl . -read "/Users/${login_user}" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)
 
-    # Remove any older per-user manual installation so macOS doesn't run two competing
-    # Plume-Francaise.app copies from /Library/Input Methods and ~/Library/Input Methods.
+    # Remove any older per-user manual installation BEFORE restarting the IME process so
+    # launchd never respawns a stale per-user copy or an unlinked french.sqlite3 inode.
     if [ -n "${user_home}" ] && [ -d "${user_home}/Library/Input Methods/Plume-Francaise.app" ]; then
         rm -rf "${user_home}/Library/Input Methods/Plume-Francaise.app"
     fi
@@ -24,6 +20,16 @@ if [ -n "${login_user}" ] && [ "${login_user}" != "root" ]; then
     # input methods once TISDisableInputSource has removed them.
     launchctl asuser "${login_uid}" sudo -u "${login_user}" \
         "${app_path}/Contents/MacOS/PlumeFrancaise" --install 2>/dev/null || true
+fi
+
+# Terminate old running process AFTER the new bundle is completely installed on disk so
+# launchd / IMKServer respawns the fresh binary with the current SQLite dictionary inode.
+pkill -TERM -f "Plume-Francaise.app/Contents/MacOS/PlumeFrancaise" 2>/dev/null || true
+sleep 0.3
+pkill -KILL -f "Plume-Francaise.app/Contents/MacOS/PlumeFrancaise" 2>/dev/null || true
+
+if [ -n "${login_user}" ] && [ "${login_user}" != "root" ]; then
+    login_uid=$(/usr/bin/id -u "${login_user}")
     launchctl asuser "${login_uid}" sudo -u "${login_user}" \
         killall TextInputMenuAgent TextInputSwitcher 2>/dev/null || true
 fi

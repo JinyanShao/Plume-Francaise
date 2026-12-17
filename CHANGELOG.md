@@ -2,6 +2,20 @@
 
 Toutes les modifications importantes sont documentées dans ce fichier.
 
+## 1.4.1 — 17 décembre 2026
+
+### Corrections
+
+- Ouverture du dictionnaire SQLite embarqué en mode URI immuable (`?immutable=1`) avec
+  réouverture automatique transparente si l’inode de `french.sqlite3` change sur le disque
+  lors d’une mise à jour à chaud, éliminant l’erreur `SQLITE_IOERR` (`disk I/O error`) qui
+  pouvait vider la liste de candidats jusqu’au redémarrage de la session
+- Masquage automatique de la fenêtre de candidats lorsqu’un mot inconnu ne produit aucune
+  suggestion autre que la saisie brute elle-même, évitant l’affichage d’un panneau vide à une
+  seule ligne, et passage direct au 2e candidat dès la première pression sur `↓`
+- Ordonnancement atomique du script `postinstall` afin de remplacer l’ancien paquet avant de
+  relancer le processus `PlumeFrancaise`
+
 ## 1.4.0 — 17 décembre 2026
 
 ### Ajouts

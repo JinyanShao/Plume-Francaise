@@ -1192,4 +1192,40 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
     XCTAssertEqualObjects(client.insertedText, @"voudrais ");
 }
 
+- (void)testDatabaseHotSwapRecoveryNeverDropsCandidates {
+    NSString *bundledDb = [[NSBundle mainBundle] pathForResource:@"french" ofType:@"sqlite3"]
+                              ?: [[NSBundle bundleForClass:self.class] pathForResource:@"french" ofType:@"sqlite3"];
+    XCTAssertNotNil(bundledDb);
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *tempDir = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                                                    [NSString stringWithFormat:@"PlumeHotSwap-%u", arc4random()]];
+    // Include a space in the directory path just like "~/Library/Input Methods/" to test URI encoding!
+    NSString *spaceDir = [tempDir stringByAppendingPathComponent:@"Input Methods"];
+    [fm createDirectoryAtPath:spaceDir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *liveDbPath = [spaceDir stringByAppendingPathComponent:@"french.sqlite3"];
+    NSString *stagingDbPath = [spaceDir stringByAppendingPathComponent:@"french-new.sqlite3"];
+    NSString *subDbPath = [spaceDir stringByAppendingPathComponent:@"substitutions.sqlite3"];
+
+    XCTAssertTrue([fm copyItemAtPath:bundledDb toPath:liveDbPath error:nil]);
+    XCTAssertTrue([fm copyItemAtPath:bundledDb toPath:stagingDbPath error:nil]);
+
+    ConversionEngine *isolatedEngine = [[ConversionEngine alloc] initWithFrenchDatabasePath:liveDbPath
+                                                                   substitutionDatabasePath:subDbPath];
+    NSArray *beforeSwap = [isolatedEngine getFrenchCandidates:@"n"];
+    XCTAssertGreaterThan(beforeSwap.count, 5);
+    XCTAssertTrue([beforeSwap containsObject:@"ne"]);
+
+    // Simulate a live app update unlinking and replacing french.sqlite3 with a new inode while open!
+    XCTAssertTrue([fm removeItemAtPath:liveDbPath error:nil]);
+    XCTAssertTrue([fm moveItemAtPath:stagingDbPath toPath:liveDbPath error:nil]);
+
+    NSArray *afterSwap = [isolatedEngine getFrenchCandidates:@"n"];
+    XCTAssertGreaterThan(afterSwap.count, 5, @"Hot-swapping french.sqlite3 on disk must never cause SQLITE_IOERR fallback to @[@\"n\"]");
+    XCTAssertTrue([afterSwap containsObject:@"ne"]);
+    XCTAssertTrue([afterSwap containsObject:@"nous"]);
+
+    [fm removeItemAtPath:tempDir error:nil];
+}
+
 @end

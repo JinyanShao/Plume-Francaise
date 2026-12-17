@@ -324,6 +324,15 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 - (void)refreshCandidateWindow {
     if (![self ownsSharedCandidates])
         return;
+    [self ensureCandidatesUpToDate];
+    NSString *originalInput = [self originalBuffer];
+    if (_candidates.count == 0 ||
+        (_candidates.count == 1 && !_autoCommitDefault && [_candidates.firstObject isEqualToString:originalInput])) {
+        if ([sharedCandidates isVisible]) {
+            [sharedCandidates hide];
+        }
+        return;
+    }
     [sharedCandidates updateCandidates];
     [sharedCandidates show:kIMKLocateCandidatesBelowHint];
     if (!_autoCommitDefault && !_hasNavigatedCandidates) {
@@ -571,10 +580,16 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
             [self ensureCandidatesUpToDate];
             if (!_hasNavigatedCandidates) {
                 _hasNavigatedCandidates = YES;
-                _currentCandidateIndex = 1;
-                if (_candidates.count > 0) {
-                    [self setComposedBuffer:_candidates.firstObject];
-                    [self showPreeditString:_candidates.firstObject];
+                if (_autoCommitDefault && _candidates.count > 1) {
+                    // Candidate #1 is already visually highlighted in IMKCandidates; advance directly to #2.
+                    [sharedCandidates moveDown:self];
+                    _currentCandidateIndex = MIN(2, (NSInteger)_candidates.count);
+                } else {
+                    _currentCandidateIndex = 1;
+                    if (_candidates.count > 0) {
+                        [self setComposedBuffer:_candidates.firstObject];
+                        [self showPreeditString:_candidates.firstObject];
+                    }
                 }
             } else {
                 [sharedCandidates moveDown:self];
