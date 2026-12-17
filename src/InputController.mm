@@ -1,4 +1,5 @@
 #import <AppKit/NSSpellChecker.h>
+#import <Carbon/Carbon.h>
 #import <CoreServices/CoreServices.h>
 
 #import "InputApplicationDelegate.h"
@@ -8,6 +9,8 @@
 extern IMKCandidates *sharedCandidates;
 extern NSUserDefaults *preference;
 extern ConversionEngine *engine;
+
+NSString *const PlumeKeyboardLayoutDidChangeNotification = @"PlumeKeyboardLayoutDidChangeNotification";
 
 #define MAX_RECENT_WORDS 4
 
@@ -28,11 +31,11 @@ static const KeyCode KEY_RETURN = 36,
                      KEY_ARROW_DOWN = 125,
                      KEY_ARROW_UP = 126;
 
+static __weak InputController *sActiveController = nil;
+
 static BOOL IsFrenchInputLetter(unichar ch) {
     if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))
         return YES;
-    // Accept directly typed French/Latin accented letters (e.g. é, è, ç, à, ù, œ, æ on AZERTY
-    // or via Option dead-keys) so mid-word accented characters extend composition cleanly.
     if (ch >= 0x00C0 && ch <= 0x024F) {
         return [[NSCharacterSet letterCharacterSet] characterIsMember:ch];
     }
@@ -43,7 +46,7 @@ static BOOL IsTechnicalLiteralPunctuation(NSString *punctuation) {
     static NSSet *technical;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        technical = [NSSet setWithArray:@[ @"@", @"/", @"\\", @"_", @"~" ]];
+        technical = [NSSet setWithArray:@[ @"@", @"/", @"\\", @"_", @"~", @"+", @"=", @"*", @"<", @">", @"|", @"^" ]];
     });
     return [technical containsObject:punctuation];
 }
@@ -57,6 +60,81 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
     return [schemes containsObject:input.lowercaseString];
 }
 
+static BOOL HasMixedInternalCamelCase(NSString *input) {
+    if (input.length < 2)
+        return NO;
+    NSCharacterSet *upper = [NSCharacterSet uppercaseLetterCharacterSet];
+    NSCharacterSet *lower = [NSCharacterSet lowercaseLetterCharacterSet];
+    BOOL sawLower = NO;
+    for (NSUInteger i = 0; i < input.length; i++) {
+        unichar ch = [input characterAtIndex:i];
+        if ([lower characterIsMember:ch]) {
+            sawLower = YES;
+        } else if (i > 0 && sawLower && [upper characterIsMember:ch]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static BOOL IsNonSentenceEndingAbbreviation(NSString *word) {
+    static NSSet *abbreviations;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        abbreviations = [NSSet setWithArray:@[
+            @"m", @"mme", @"mmes", @"mlle", @"mlles", @"dr", @"mgr", @"pr",
+            @"st", @"ste", @"etc", @"cf", @"ex", @"env", @"av", @"ap", @"p", @"tel", @"tél"
+        ]];
+    });
+    NSString *cleaned = [[word lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet punctuationCharacterSet]];
+    return [abbreviations containsObject:cleaned];
+}
+
+// Resolves French ordinal suffixes when digits were just typed directly before letters
+// (e.g. "1" + "er" -> "er", "1" + "ere"/"ère" -> "re", "2" + "eme"/"ème" -> "e", "21" + "eme" -> "e").
+static NSArray<NSString *> *OrdinalSuffixCandidatesForDigits(NSString *digits, NSString *rawSuffix, ConversionEngine *convEngine) {
+    if (digits.length == 0 || rawSuffix.length == 0)
+        return nil;
+    NSString *norm = [convEngine normalizeFrenchText:rawSuffix];
+    if ([digits isEqualToString:@"1"]) {
+        if ([norm isEqualToString:@"er"])
+            return @[ @"er" ];
+        if ([norm isEqualToString:@"ers"])
+            return @[ @"ers" ];
+        if ([norm isEqualToString:@"re"] || [norm isEqualToString:@"ere"])
+            return @[ @"re" ];
+        if ([norm isEqualToString:@"res"] || [norm isEqualToString:@"eres"])
+            return @[ @"res" ];
+        return nil;
+    }
+    if ([digits isEqualToString:@"2"]) {
+        if ([norm isEqualToString:@"nd"])
+            return @[ @"nd" ];
+        if ([norm isEqualToString:@"nde"])
+            return @[ @"nde" ];
+    }
+    if ([norm isEqualToString:@"e"] || [norm isEqualToString:@"eme"])
+        return @[ @"e" ];
+    if ([norm isEqualToString:@"es"] || [norm isEqualToString:@"emes"])
+        return @[ @"es" ];
+    return nil;
+}
+
+static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
+    static NSDictionary<NSString *, NSString *> *layoutMap;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        layoutMap = @{
+            @"us" : @"com.apple.keylayout.US",
+            @"french" : @"com.apple.keylayout.French",
+            @"french-pc" : @"com.apple.keylayout.French-PC",
+            @"swiss-french" : @"com.apple.keylayout.SwissFrench",
+            @"canadian-french" : @"com.apple.keylayout.CanadianFrench-PC",
+        };
+    });
+    return layoutMap;
+}
+
 @interface InputController ()
 
 - (void)showIMEPreferences:(id)sender;
@@ -67,6 +145,105 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
 @end
 
 @implementation InputController
+
++ (instancetype)activeController {
+    return sActiveController;
+}
+
+- (instancetype)initWithServer:(IMKServer *)server delegate:(id)delegate client:(id)inputClient {
+    self = [super initWithServer:server delegate:delegate client:inputClient];
+    if (self) {
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(handleKeyboardLayoutChanged:)
+                                                     name:PlumeKeyboardLayoutDidChangeNotification
+                                                   object:nil];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)handleKeyboardLayoutChanged:(NSNotification *)note {
+    if (sActiveController == self && _currentClient) {
+        [self applyKeyboardLayoutForClient:_currentClient];
+    }
+}
+
+- (BOOL)ownsSharedCandidates {
+    return sActiveController == nil || sActiveController == self;
+}
+
+// Translates dead-key sequences (such as AZERTY ^/¨ or US Option+i/e/u/n/`) via UCKeyTranslate
+// so composing "fête" or "naïf" with physical dead keys never prematurely commits or breaks preedit.
+- (NSString *)translateDeadKeyEvent:(NSEvent *)event consumedAsDeadKeyPrefix:(BOOL *)consumedPrefix {
+    if (consumedPrefix)
+        *consumedPrefix = NO;
+
+    NSString *layoutPref = [preference stringForKey:@"keyboardLayout"] ?: @"us";
+    NSString *targetLayoutID = KeyboardLayoutIdentifierMap()[layoutPref];
+    TISInputSourceRef layoutSource = NULL;
+
+    if (targetLayoutID) {
+        NSDictionary *filter = @{ (__bridge NSString *)kTISPropertyInputSourceID : targetLayoutID };
+        CFArrayRef list = TISCreateInputSourceList((__bridge CFDictionaryRef)filter, true);
+        if (list && CFArrayGetCount(list) > 0) {
+            layoutSource = (TISInputSourceRef)CFRetain(CFArrayGetValueAtIndex(list, 0));
+        }
+        if (list)
+            CFRelease(list);
+    }
+    if (!layoutSource) {
+        layoutSource = TISCopyCurrentKeyboardLayoutInputSource();
+    }
+    if (!layoutSource)
+        return nil;
+
+    CFDataRef layoutData = (CFDataRef)TISGetInputSourceProperty(layoutSource, kTISPropertyUnicodeKeyLayoutData);
+    if (!layoutData) {
+        CFRelease(layoutSource);
+        return nil;
+    }
+
+    const UCKeyboardLayout *keyboardLayout = (const UCKeyboardLayout *)CFDataGetBytePtr(layoutData);
+    NSEventModifierFlags flags = event.modifierFlags;
+    UInt32 carbonMods = 0;
+    if (flags & NSEventModifierFlagShift)
+        carbonMods |= shiftKey;
+    if (flags & NSEventModifierFlagOption)
+        carbonMods |= optionKey;
+    if (flags & NSEventModifierFlagCapsLock)
+        carbonMods |= alphaLock;
+    UInt32 modifierKeyState = (carbonMods >> 8) & 0xFF;
+
+    UniChar chars[8];
+    UniCharCount actualLength = 0;
+    OSStatus status = UCKeyTranslate(keyboardLayout,
+                                     event.keyCode,
+                                     kUCKeyActionDown,
+                                     modifierKeyState,
+                                     LMGetKbdType(),
+                                     kUCKeyTranslateNoDeadKeysMask & 0,
+                                     &_deadKeyState,
+                                     8,
+                                     &actualLength,
+                                     chars);
+    CFRelease(layoutSource);
+    if (status != noErr) {
+        _deadKeyState = 0;
+        return nil;
+    }
+    if (actualLength == 0 && _deadKeyState != 0) {
+        if (consumedPrefix)
+            *consumedPrefix = YES;
+        return @"";
+    }
+    if (actualLength > 0) {
+        return [NSString stringWithCharacters:chars length:actualLength];
+    }
+    return nil;
+}
 
 - (NSUInteger)recognizedEvents:(id)sender {
     return NSEventMaskKeyDown | NSEventMaskFlagsChanged;
@@ -83,14 +260,35 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
         break;
     case NSEventTypeKeyDown: {
         BOOL hasBufferedText = [self originalBuffer].length > 0;
-        // Commit any active preedit cleanly before passing Command/Control shortcuts
-        // (such as Cmd+A, Cmd+C, Cmd+Z, Ctrl+A) through to the host application.
         if (modifiers & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
+            _deadKeyState = 0;
+            _recentDirectDigits = nil;
             if (hasBufferedText) {
                 [self commitComposition:sender];
             }
             _swallowNextSpaceAfterPunctuation = NO;
             return NO;
+        }
+
+        // Handle Option dead-key prefixes (e.g. Option+i for ^, Option+e for ´, Option+u for ¨)
+        // and actively pending dead-key states without breaking composition.
+        if (_deadKeyState != 0 || ((modifiers & NSEventModifierFlagOption) && event.characters.length == 0)) {
+            if (event.keyCode == KEY_DELETE || event.keyCode == KEY_ESC) {
+                _deadKeyState = 0;
+                return YES;
+            }
+            BOOL isDeadPrefix = NO;
+            NSString *composed = [self translateDeadKeyEvent:event consumedAsDeadKeyPrefix:&isDeadPrefix];
+            if (isDeadPrefix) {
+                return YES;
+            }
+            if (composed.length == 1 && IsFrenchInputLetter([composed characterAtIndex:0])) {
+                _currentClient = sender;
+                _swallowNextSpaceAfterPunctuation = NO;
+                [self originalBufferAppend:composed client:sender];
+                [self refreshCandidateWindow];
+                return YES;
+            }
         }
 
         if (modifiers & NSEventModifierFlagOption) {
@@ -102,6 +300,7 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
             if (hasBufferedText) {
                 [self commitComposition:sender];
             }
+            _recentDirectDigits = nil;
             _swallowNextSpaceAfterPunctuation = NO;
             return NO;
         }
@@ -118,6 +317,16 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
     return handled;
 }
 
+- (void)refreshCandidateWindow {
+    if (![self ownsSharedCandidates])
+        return;
+    [sharedCandidates updateCandidates];
+    [sharedCandidates show:kIMKLocateCandidatesBelowHint];
+    if (!_autoCommitDefault && !_hasNavigatedCandidates) {
+        [sharedCandidates clearSelection];
+    }
+}
+
 - (void)ensureCandidatesUpToDate {
     NSString *originalInput = [self originalBuffer];
     if (originalInput.length == 0) {
@@ -127,24 +336,30 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
         return;
     }
     if (![_candidatesSnapshotInput isEqualToString:originalInput] || !_candidates) {
+        NSArray<NSString *> *ordinalCandidates = OrdinalSuffixCandidatesForDigits(_recentDirectDigits, originalInput, engine);
+        if (ordinalCandidates.count > 0) {
+            NSMutableArray *merged = [NSMutableArray arrayWithArray:ordinalCandidates];
+            if (![merged containsObject:originalInput])
+                [merged addObject:originalInput];
+            _candidates = merged;
+            _autoCommitDefault = YES;
+            _candidatesSnapshotInput = [originalInput copy];
+            return;
+        }
+
         BOOL autoCommit = NO;
         NSArray *list = [engine getFrenchCandidates:originalInput
                                             context:[self recentContext]
                                   autoCommitDefault:&autoCommit];
+        if (HasMixedInternalCamelCase(originalInput)) {
+            autoCommit = NO;
+        }
         _candidates = [NSMutableArray arrayWithArray:list];
         _autoCommitDefault = autoCommit;
         _candidatesSnapshotInput = [originalInput copy];
     }
 }
 
-// Plan A resolution:
-// - If the user explicitly navigated candidates with arrow keys, commit their highlighted choice
-//   and record it for personal learning.
-// - Otherwise, auto-convert only when ConversionEngine flagged a high-confidence match
-//   (substitution, learned choice, exact dictionary/compound word, valid elision, or active
-//   contextual grammar match), without recording passive Space presses into word_selections.
-// - Unknown words, English words, and unfinished prefixes without an exact/contextual match
-//   commit literally as typed instead of being silently rewritten into unrelated French words.
 - (NSString *)resolvedTextForAutoCommitWithLearning:(BOOL *)shouldLearn {
     NSString *original = [self originalBuffer];
     if (_hasNavigatedCandidates && [self composedBuffer].length > 0) {
@@ -169,28 +384,35 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
     if (text.length == 0)
         text = original;
 
-    if (recordLearning && original.length > 0) {
+    if (recordLearning && original.length > 0 && _recentDirectDigits.length == 0) {
         [engine recordWordSelection:text forInput:original];
     }
-    [self recordCommittedWord:text];
+    if (_recentDirectDigits.length > 0) {
+        [self recordCommittedWord:[_recentDirectDigits stringByAppendingString:text]];
+    } else {
+        [self recordCommittedWord:text];
+    }
 
     NSString *output = text;
     if (addSpace && output.length > 0) {
-        unichar firstChar = [output characterAtIndex:0];
         unichar lastChar = [output characterAtIndex:output.length - 1];
-        if (![[NSCharacterSet decimalDigitCharacterSet] characterIsMember:firstChar] &&
-            lastChar != '\'' && lastChar != 0x2019) {
+        BOOL isPureNumber = [[output stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length] == 0;
+        if (!isPureNumber && lastChar != '\'' && lastChar != 0x2019) {
             output = [NSString stringWithFormat:@"%@ ", output];
         }
     }
 
+    _recentDirectDigits = nil;
+    _deadKeyState = 0;
     _swallowNextSpaceAfterPunctuation = NO;
-    [sender insertText:output replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+    id targetClient = sender ?: _currentClient ?: [self client];
+    [targetClient insertText:output replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
     [self reset];
 }
 
 - (BOOL)onKeyEvent:(NSEvent *)event client:(id)sender {
     _currentClient = sender;
+    sActiveController = self;
     NSInteger keyCode = event.keyCode;
     NSString *characters = event.characters;
 
@@ -199,6 +421,7 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
 
     if (keyCode == KEY_DELETE || keyCode == KEY_FORWARD_DELETE) {
         _swallowNextSpaceAfterPunctuation = NO;
+        _recentDirectDigits = nil;
         if (hasBufferedText && keyCode == KEY_DELETE) {
             return [self deleteBackward:sender];
         }
@@ -216,6 +439,7 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
             [self commitText:target withTrailingSpace:addSpace recordLearning:shouldLearn client:sender];
             return YES;
         }
+        _recentDirectDigits = nil;
         if (_swallowNextSpaceAfterPunctuation) {
             _swallowNextSpaceAfterPunctuation = NO;
             return YES;
@@ -226,8 +450,6 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
     if (keyCode == KEY_RETURN || keyCode == KEY_KEYPAD_ENTER) {
         _swallowNextSpaceAfterPunctuation = NO;
         if (hasBufferedText) {
-            // Plan A: Return commits raw literal input unless the user explicitly navigated
-            // the candidate list with the arrow keys.
             if (_hasNavigatedCandidates && [self composedBuffer].length > 0) {
                 [self commitText:[self composedBuffer] withTrailingSpace:NO recordLearning:YES client:sender];
             } else {
@@ -235,16 +457,17 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
             }
             return YES;
         }
+        _recentDirectDigits = nil;
         [self resetContext];
         return NO;
     }
 
     if (keyCode == KEY_ESC) {
         _swallowNextSpaceAfterPunctuation = NO;
-        // Only intercept Escape while actively composing text; never swallow global Escape in
-        // editors/dialogs or overwrite an active document selection when the buffer is empty.
+        _recentDirectDigits = nil;
+        _deadKeyState = 0;
         if (!hasBufferedText) {
-            if ([sharedCandidates isVisible]) {
+            if ([self ownsSharedCandidates] && [sharedCandidates isVisible]) {
                 [sharedCandidates hide];
             }
             return NO;
@@ -260,12 +483,21 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
         return YES;
     }
 
-    BOOL isCandidatesVisible = [sharedCandidates isVisible];
+    BOOL isCandidatesVisible = [self ownsSharedCandidates] && [sharedCandidates isVisible];
     if (isCandidatesVisible && hasBufferedText) {
         if (keyCode == KEY_ARROW_DOWN) {
-            _hasNavigatedCandidates = YES;
-            [sharedCandidates moveDown:self];
-            _currentCandidateIndex = MIN(_currentCandidateIndex + 1, (NSInteger)_candidates.count);
+            [self ensureCandidatesUpToDate];
+            if (!_hasNavigatedCandidates) {
+                _hasNavigatedCandidates = YES;
+                _currentCandidateIndex = 1;
+                if (_candidates.count > 0) {
+                    [self setComposedBuffer:_candidates.firstObject];
+                    [self showPreeditString:_candidates.firstObject];
+                }
+            } else {
+                [sharedCandidates moveDown:self];
+                _currentCandidateIndex = MIN(_currentCandidateIndex + 1, (NSInteger)_candidates.count);
+            }
             return YES;
         }
 
@@ -289,11 +521,10 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
         }
     }
 
-    // Navigation keys that move the caret out of the current word must commit the active
-    // buffer first so marked text is never left dangling at the old cursor position.
     if (keyCode == KEY_TAB || keyCode == KEY_ARROW_LEFT || keyCode == KEY_ARROW_RIGHT ||
         keyCode == KEY_HOME || keyCode == KEY_END) {
         _swallowNextSpaceAfterPunctuation = NO;
+        _recentDirectDigits = nil;
         if (hasBufferedText) {
             [self commitComposition:sender];
         }
@@ -303,23 +534,38 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
         return NO;
     }
 
-    if (characters.length == 0)
+    // Physical dead-key press on AZERTY / QWERTZ / Canadian French (e.g. ^ or ¨ where characters is empty):
+    if (characters.length == 0) {
+        BOOL isDeadPrefix = NO;
+        [self translateDeadKeyEvent:event consumedAsDeadKeyPrefix:&isDeadPrefix];
+        if (isDeadPrefix)
+            return YES;
         return NO;
+    }
 
     unichar ch = [characters characterAtIndex:0];
     if (IsFrenchInputLetter(ch)) {
         _swallowNextSpaceAfterPunctuation = NO;
         [self originalBufferAppend:characters client:sender];
-
-        [sharedCandidates updateCandidates];
-        [sharedCandidates show:kIMKLocateCandidatesBelowHint];
+        [self refreshCandidateWindow];
         return YES;
     }
 
     if ([[NSCharacterSet decimalDigitCharacterSet] characterIsMember:ch]) {
         _swallowNextSpaceAfterPunctuation = NO;
         if (!hasBufferedText) {
+            if (!_recentDirectDigits)
+                _recentDirectDigits = [[NSMutableString alloc] init];
+            [_recentDirectDigits appendString:characters];
             return NO;
+        }
+
+        // Preserve time/unit expressions like "10h30" or "2d" without treating "3" as candidate #3 for "h".
+        if (_recentDirectDigits.length > 0 && bufferedText.length == 1) {
+            NSString *literalWithDigit = [bufferedText stringByAppendingString:characters];
+            [self commitText:literalWithDigit withTrailingSpace:NO recordLearning:NO client:sender];
+            _recentDirectDigits = [NSMutableString stringWithString:characters];
+            return YES;
         }
 
         if (isCandidatesVisible) {
@@ -327,34 +573,40 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
             NSInteger pressedNumber = characters.integerValue;
             NSInteger pageSize = 9;
             if (pressedNumber >= 1 && pressedNumber <= pageSize) {
-                NSInteger selectedCandidateIndex = MAX(_currentCandidateIndex - 1, 0);
-                NSInteger pageStartIndex = (selectedCandidateIndex / pageSize) * pageSize;
-                NSInteger candidateIndex = pageStartIndex + pressedNumber - 1;
-                if (candidateIndex < (NSInteger)_candidates.count) {
-                    NSString *candidate = _candidates[candidateIndex];
-                    BOOL addSpace = [preference boolForKey:@"commitWordWithSpace"];
-                    if ([self server]) {
-                        [self cancelComposition];
+                NSString *candidate = nil;
+                if (sharedCandidates) {
+                    NSInteger ident = [sharedCandidates candidateIdentifierAtLineNumber:pressedNumber - 1];
+                    if (ident != NSNotFound && ident >= 0 && [sharedCandidates selectCandidateWithIdentifier:ident]) {
+                        candidate = [sharedCandidates selectedCandidateString].string;
                     }
+                }
+                if (candidate.length == 0) {
+                    NSInteger selectedCandidateIndex = MAX(_currentCandidateIndex - 1, 0);
+                    NSInteger pageStartIndex = (selectedCandidateIndex / pageSize) * pageSize;
+                    NSInteger candidateIndex = pageStartIndex + pressedNumber - 1;
+                    if (candidateIndex < (NSInteger)_candidates.count) {
+                        candidate = _candidates[candidateIndex];
+                    }
+                }
+                if (candidate.length > 0) {
+                    BOOL addSpace = [preference boolForKey:@"commitWordWithSpace"];
                     [self commitText:candidate withTrailingSpace:addSpace recordLearning:YES client:sender];
                     return YES;
                 }
             }
         }
 
-        // Never swallow digits that don't correspond to an active candidate slot (such as 0,
-        // or 8 when only 2 candidates exist): commit the word literally and append the digit.
-        NSString *literalWithDigit = [[self originalBuffer] stringByAppendingString:characters];
+        NSString *literalWithDigit = [bufferedText stringByAppendingString:characters];
         [self commitText:literalWithDigit withTrailingSpace:NO recordLearning:NO client:sender];
         return YES;
     }
 
     if (hasBufferedText && ([self isFrenchApostrophe:characters] || [characters isEqualToString:@"-"])) {
         _swallowNextSpaceAfterPunctuation = NO;
+        _recentDirectDigits = nil;
         NSString *extension = [characters isEqualToString:@"-"] ? @"-" : @"’";
         [self originalBufferAppend:extension client:sender];
-        [sharedCandidates updateCandidates];
-        [sharedCandidates show:kIMKLocateCandidatesBelowHint];
+        [self refreshCandidateWindow];
         return YES;
     }
 
@@ -365,8 +617,10 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
             [self commitFrenchPunctuation:characters client:sender];
             return YES;
         }
+        _recentDirectDigits = nil;
     }
 
+    _recentDirectDigits = nil;
     _swallowNextSpaceAfterPunctuation = NO;
     return NO;
 }
@@ -378,6 +632,7 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
 - (void)commitFrenchPunctuation:(NSString *)punctuation client:(id)sender {
     NSString *original = [self originalBuffer];
     BOOL isTechnical = IsTechnicalLiteralPunctuation(punctuation) ||
+                       HasMixedInternalCamelCase(original) ||
                        ([punctuation isEqualToString:@":"] && IsURISchemeOrHostPrefix(original));
 
     BOOL shouldLearn = NO;
@@ -393,7 +648,7 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
     if (text.length == 0)
         text = original;
 
-    if (shouldLearn && original.length > 0) {
+    if (shouldLearn && original.length > 0 && _recentDirectDigits.length == 0) {
         [engine recordWordSelection:text forInput:original];
     }
     [self recordCommittedWord:text];
@@ -401,6 +656,7 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
     NSSet *spacedPunctuation = [NSSet setWithArray:@[ @";", @":", @"!", @"?" ]];
     NSSet *sentenceEndings = [NSSet setWithArray:@[ @".", @"!", @"?" ]];
     BOOL insertedTrailingSpace = NO;
+    BOOL preserveAbbreviationContext = [punctuation isEqualToString:@"."] && IsNonSentenceEndingAbbreviation(text);
 
     if (!isTechnical && [spacedPunctuation containsObject:punctuation]) {
         text = [NSString stringWithFormat:@"%@\u202F%@ ", text, punctuation];
@@ -409,15 +665,15 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
         text = [NSString stringWithFormat:@"%@%@ ", text, punctuation];
         insertedTrailingSpace = YES;
     } else {
-        // Periods (".") and technical symbols do not force a trailing space so filenames
-        // ("README.md"), domains ("github.com"), emails, and line-final sentences work cleanly.
         text = [text stringByAppendingString:punctuation];
     }
 
-    [sender insertText:text replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+    _recentDirectDigits = nil;
+    id targetClient = sender ?: _currentClient ?: [self client];
+    [targetClient insertText:text replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
     [self reset];
     _swallowNextSpaceAfterPunctuation = insertedTrailingSpace;
-    if ([sentenceEndings containsObject:punctuation])
+    if ([sentenceEndings containsObject:punctuation] && !preserveAbbreviationContext)
         [self resetContext];
 }
 
@@ -436,8 +692,7 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
         [self showPreeditString:convertedString];
 
         if (convertedString && convertedString.length > 0) {
-            [sharedCandidates updateCandidates];
-            [sharedCandidates show:kIMKLocateCandidatesBelowHint];
+            [self refreshCandidateWindow];
         } else {
             [self reset];
         }
@@ -446,8 +701,6 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
     return NO;
 }
 
-// Invoked by macOS InputMethodKit when focus leaves the active text field (e.g. mouse click
-// elsewhere or app switch). Commits cleanly without appending an unwanted trailing space.
 - (void)commitComposition:(id)sender {
     if ([self originalBuffer].length == 0 && [self composedBuffer].length == 0)
         return;
@@ -468,18 +721,22 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
     [self setOriginalBuffer:@""];
     _insertionIndex = 0;
     _currentCandidateIndex = 1;
+    _deadKeyState = 0;
     _hasNavigatedCandidates = NO;
     _autoCommitDefault = NO;
     _candidatesSnapshotInput = nil;
     _swallowNextSpaceAfterPunctuation = NO;
-    [sharedCandidates clearSelection];
-    [sharedCandidates hide];
     _candidates = [[NSMutableArray alloc] init];
-    [sharedCandidates setCandidateData:@[]];
+    if ([self ownsSharedCandidates]) {
+        [sharedCandidates clearSelection];
+        [sharedCandidates hide];
+        [sharedCandidates setCandidateData:@[]];
+    }
 }
 
 - (void)resetContext {
     [_recentWords removeAllObjects];
+    _recentDirectDigits = nil;
 }
 
 - (NSString *)recentContext {
@@ -495,7 +752,10 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
         _recentWords = [[NSMutableArray alloc] init];
     NSString *trimmed = [word stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSString *normalized = [[trimmed lowercaseString] stringByReplacingOccurrencesOfString:@"’" withString:@"'"];
-    NSSet *elidedPrefixes = [NSSet setWithArray:@[ @"c'", @"d'", @"j'", @"l'", @"m'", @"n'", @"qu'", @"s'", @"t'", @"jusqu'", @"lorsqu'", @"puisqu'" ]];
+    NSSet *elidedPrefixes = [NSSet setWithArray:@[
+        @"c'", @"d'", @"j'", @"l'", @"m'", @"n'", @"qu'", @"s'", @"t'",
+        @"jusqu'", @"lorsqu'", @"puisqu'", @"presqu'", @"quoiqu'"
+    ]];
     if ([elidedPrefixes containsObject:normalized]) {
         [_recentWords addObject:normalized];
         while (_recentWords.count > MAX_RECENT_WORDS)
@@ -507,8 +767,6 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
     if (trimmed.length == 0)
         return;
 
-    // Multi-word committed expressions (such as "parce que", "bien sûr", "tout à fait")
-    // should record each lexical token in order.
     if ([trimmed containsString:@" "]) {
         for (NSString *part in [trimmed componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]) {
             if (part.length > 0)
@@ -517,7 +775,6 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
         return;
     }
 
-    // French elisions (j’aime, qu’il) and hyphenated compounds (peut-être) are single lexical context items.
     NSCharacterSet *letters = [NSCharacterSet letterCharacterSet];
     for (NSInteger i = 0; i < (NSInteger)trimmed.length; i++) {
         unichar character = [trimmed characterAtIndex:i];
@@ -561,24 +818,19 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
 }
 
 - (void)showPreeditString:(NSString *)input {
-    NSDictionary *attrs = [self markForStyle:kTSMHiliteSelectedRawText atRange:NSMakeRange(0, input.length)];
-    NSAttributedString *attrString;
+    NSString *safeInput = input ?: @"";
+    NSDictionary *attrs = [self markForStyle:kTSMHiliteSelectedRawText atRange:NSMakeRange(0, safeInput.length)];
+    NSAttributedString *attrString = [[NSAttributedString alloc] initWithString:safeInput attributes:attrs];
 
-    NSString *originalBuff = [NSString stringWithString:[self originalBuffer]];
-    if ([input.lowercaseString hasPrefix:originalBuff.lowercaseString]) {
-        attrString = [[NSAttributedString alloc]
-            initWithString:[NSString stringWithFormat:@"%@%@", originalBuff, [input substringFromIndex:originalBuff.length]]
-                attributes:attrs];
-    } else {
-        attrString = [[NSAttributedString alloc] initWithString:input attributes:attrs];
-    }
-
-    [_currentClient setMarkedText:attrString
-                   selectionRange:NSMakeRange(input.length, 0)
-                 replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+    id targetClient = _currentClient ?: [self client];
+    [targetClient setMarkedText:attrString
+                 selectionRange:NSMakeRange(safeInput.length, 0)
+               replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
 }
 
 - (void)originalBufferAppend:(NSString *)input client:(id)sender {
+    if (sender)
+        _currentClient = sender;
     NSMutableString *buffer = [self originalBuffer];
     [buffer appendString:input];
     _candidatesSnapshotInput = nil;
@@ -592,17 +844,10 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
 }
 
 - (NSArray *)candidates:(id)sender {
-    NSString *originalInput = [self originalBuffer];
-    BOOL autoCommit = NO;
-    NSArray *result = [engine getFrenchCandidates:originalInput
-                                          context:[self recentContext]
-                                autoCommitDefault:&autoCommit];
-    _candidates = [NSMutableArray arrayWithArray:result];
-    _autoCommitDefault = autoCommit;
-    _candidatesSnapshotInput = [originalInput copy];
+    [self ensureCandidatesUpToDate];
     _currentCandidateIndex = 1;
     _hasNavigatedCandidates = NO;
-    return result;
+    return [_candidates copy];
 }
 
 - (void)candidateSelectionChanged:(NSAttributedString *)candidateString {
@@ -632,18 +877,7 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
     if (!sender)
         return;
     NSString *layoutPref = [preference stringForKey:@"keyboardLayout"] ?: @"us";
-    static NSDictionary<NSString *, NSString *> *layoutMap;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        layoutMap = @{
-            @"us" : @"com.apple.keylayout.US",
-            @"french" : @"com.apple.keylayout.French",
-            @"french-pc" : @"com.apple.keylayout.French-PC",
-            @"swiss-french" : @"com.apple.keylayout.SwissFrench",
-            @"canadian-french" : @"com.apple.keylayout.CanadianFrench-PC",
-        };
-    });
-    NSString *layoutIdentifier = layoutMap[layoutPref];
+    NSString *layoutIdentifier = KeyboardLayoutIdentifierMap()[layoutPref];
     if (layoutIdentifier) {
         [sender overrideKeyboardWithKeyboardNamed:layoutIdentifier];
     }
@@ -651,11 +885,16 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
 
 - (void)activateServer:(id)sender {
     _currentClient = sender;
+    sActiveController = self;
     [self applyKeyboardLayoutForClient:sender];
 
     _currentCandidateIndex = 1;
-    _candidates = [[NSMutableArray alloc] init];
-    _recentWords = [[NSMutableArray alloc] init];
+    _deadKeyState = 0;
+    _swallowNextSpaceAfterPunctuation = NO;
+    if (!_candidates)
+        _candidates = [[NSMutableArray alloc] init];
+    if (!_recentWords)
+        _recentWords = [[NSMutableArray alloc] init];
 
     if (![preference boolForKey:@"hasShownOnboarding"]) {
         [preference setBool:YES forKey:@"hasShownOnboarding"];
@@ -664,8 +903,14 @@ static BOOL IsURISchemeOrHostPrefix(NSString *input) {
 }
 
 - (void)deactivateServer:(id)sender {
+    if ([self originalBuffer].length > 0) {
+        [self commitComposition:(sender ?: _currentClient)];
+    }
     [self reset];
-    [self resetContext];
+    _recentDirectDigits = nil;
+    if (sActiveController == self) {
+        sActiveController = nil;
+    }
 }
 
 - (NSMenu *)menu {

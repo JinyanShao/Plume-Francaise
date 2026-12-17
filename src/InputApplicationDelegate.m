@@ -1,4 +1,5 @@
 #import "InputApplicationDelegate.h"
+#import "InputController.h"
 
 extern NSUserDefaults *preference;
 
@@ -146,6 +147,7 @@ static NSString *const kKeyboardLayoutKey = @"keyboardLayout";
     NSString *code = sender.representedObject;
     if ([code isKindOfClass:NSString.class] && code.length > 0) {
         [preference setObject:code forKey:kKeyboardLayoutKey];
+        [[NSNotificationCenter defaultCenter] postNotificationName:PlumeKeyboardLayoutDidChangeNotification object:nil];
     }
 }
 

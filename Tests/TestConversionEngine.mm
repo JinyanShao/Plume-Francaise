@@ -784,4 +784,159 @@ static NSEvent *KeyDownEvent(NSString *chars, unsigned short keyCode) {
     XCTAssertEqualObjects([self.engine getFrenchCandidates:input].firstObject, word);
 }
 
+- (void)testOeAndAeLigaturesRestoreAndNeverDegrade {
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"coeur"].firstObject, @"cœur");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"soeur"].firstObject, @"sœur");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"oeuvre"].firstObject, @"œuvre");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"oeuf"].firstObject, @"œuf");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"boeuf"].firstObject, @"bœuf");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"oeil"].firstObject, @"œil");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"chefdoeuvre"].firstObject, @"chef-d’œuvre");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"etcaetera"].firstObject, @"et cætera");
+
+    // Directly typed ligature must stay "cœur" and never degrade back to "coeur".
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"cœur"].firstObject, @"cœur");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"CŒUR"].firstObject, @"CŒUR");
+}
+
+- (void)testFiniteVsParticipleDisambiguationAndCompoundReflexives {
+    // Finite verb slot must beat higher-frequency "-é" past participles in french_words.
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"trouve" context:@"je" autoCommitDefault:NULL].firstObject, @"trouve");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"achete" context:@"il" autoCommitDefault:NULL].firstObject, @"achète");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"decide" context:@"je" autoCommitDefault:NULL].firstObject, @"décide");
+
+    // Auxiliary+participle slot must beat higher-frequency "-e" finite forms and apply gender/number.
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"arrive" context:@"elle est" autoCommitDefault:NULL].firstObject, @"arrivée");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"parti" context:@"elle est" autoCommitDefault:NULL].firstObject, @"partie");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"mange" context:@"il a" autoCommitDefault:NULL].firstObject, @"mangé");
+
+    [preference setObject:@"feminine" forKey:@"genderAgreement"];
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"alle" context:@"je suis" autoCommitDefault:NULL].firstObject, @"allée");
+    [preference setObject:@"unspecified" forKey:@"genderAgreement"];
+
+    // Fused "j'ai", clitic "m'a", and reflexive "s'est" / "se sont" participle agreement:
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"mang" context:@"j'ai" autoCommitDefault:NULL].firstObject, @"mangé");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"donn" context:@"il m'a" autoCommitDefault:NULL].firstObject, @"donné");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"lev" context:@"elle s'est" autoCommitDefault:NULL].firstObject, @"levée");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"tromp" context:@"ils se sont" autoCommitDefault:NULL].firstObject, @"trompés");
+}
+
+- (void)testIrregularDirectObjectParticipleAgreement {
+    NSArray *prendrePlural = [self.engine getFrenchConjugations:@"prend" context:@"je les ai" maxResults:8];
+    XCTAssertEqualObjects(prendrePlural.firstObject, @"pris");
+    XCTAssertEqualObjects(prendrePlural[1], @"prises");
+    XCTAssertFalse([prendrePlural containsObject:@"priss"]);
+
+    NSArray *mettrePlural = [self.engine getFrenchConjugations:@"mett" context:@"je les ai" maxResults:8];
+    XCTAssertEqualObjects(mettrePlural.firstObject, @"mis");
+    XCTAssertEqualObjects(mettrePlural[1], @"mises");
+    XCTAssertFalse([mettrePlural containsObject:@"miss"]);
+
+    // Also works when typing the irregular participle itself ("je les ai pris"):
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"pris" context:@"je les ai" autoCommitDefault:NULL].firstObject, @"pris");
+
+    // "devoir" loses circumflex in feminine ("due", "dues") and masculine plural ("dus"):
+    NSArray *devoirSg = [self.engine getFrenchConjugations:@"dev" context:@"je l'ai" maxResults:8];
+    XCTAssertEqualObjects(devoirSg.firstObject, @"dû");
+    XCTAssertEqualObjects(devoirSg[1], @"due");
+
+    NSArray *devoirPl = [self.engine getFrenchConjugations:@"dev" context:@"je les ai" maxResults:8];
+    XCTAssertEqualObjects(devoirPl.firstObject, @"dus");
+    XCTAssertEqualObjects(devoirPl[1], @"dues");
+}
+
+- (void)testConditionalSubjunctiveAndRepairedConjugations {
+    // Repaired Morphalou 1sg forms and added everyday verbs:
+    XCTAssertEqualObjects([self.engine getFrenchConjugations:@"sort" context:@"je" maxResults:8].firstObject, @"sors");
+    XCTAssertEqualObjects([self.engine getFrenchConjugations:@"compren" context:@"nous" maxResults:8].firstObject, @"comprenons");
+
+    // Conditional mood:
+    XCTAssertTrue([[self.engine getFrenchConjugations:@"voul" context:@"je" maxResults:20] containsObject:@"voudrais"]);
+    XCTAssertTrue([[self.engine getFrenchConjugations:@"etre" context:@"il" maxResults:20] containsObject:@"serait"]);
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"voudr" context:@"je" autoCommitDefault:NULL].firstObject, @"voudrais");
+
+    // Subjunctive mood promoted first after subjunctive triggers:
+    XCTAssertEqualObjects([self.engine getFrenchConjugations:@"etre" context:@"il faut qu'il" maxResults:8].firstObject, @"soit");
+    XCTAssertEqualObjects([self.engine getFrenchConjugations:@"fair" context:@"il faut qu'il" maxResults:8].firstObject, @"fasse");
+    XCTAssertEqualObjects([self.engine getFrenchConjugations:@"avoi" context:@"bien qu'elle" maxResults:8].firstObject, @"ait");
+    XCTAssertEqualObjects([self.engine getFrenchConjugations:@"all" context:@"je veux que tu" maxResults:8].firstObject, @"ailles");
+}
+
+- (void)testHAspireBogusElisionsAndExplicitAccentPrefixProtection {
+    // French h aspiré words forbid elision:
+    XCTAssertFalse([[self.engine getFrenchCandidates:@"lheros"] containsObject:@"l’héros"]);
+    XCTAssertFalse([[self.engine getFrenchCandidates:@"lhasard"] containsObject:@"l’hasard"]);
+    XCTAssertFalse([[self.engine getFrenchCandidates:@"lhonte"] containsObject:@"l’honte"]);
+
+    // English words must not be split into ungrammatical French elisions:
+    for (NSString *eng in @[ @"my", @"she", @"jest", @"june", @"sun", @"sin" ]) {
+        BOOL autoCommit = NO;
+        [self.engine getFrenchCandidates:eng context:nil autoCommitDefault:&autoCommit];
+        XCTAssertFalse(autoCommit, @"English word '%@' must not auto-convert", eng);
+    }
+
+    // Standalone "git" must not auto-convert to archaic "gît" on Space:
+    BOOL gitAuto = YES;
+    [self.engine getFrenchCandidates:@"git" context:nil autoCommitDefault:&gitAuto];
+    XCTAssertFalse(gitAuto);
+
+    // English "Click on all" must not treat "on" after unknown word "click" as French subject "on":
+    XCTAssertNotEqualObjects([self.engine getFrenchCandidates:@"all" context:@"click on" autoCommitDefault:NULL].firstObject, @"va");
+
+    // AZERTY explicit accent prefixes ("ét", "mê") must not collapse back to unaccented "et", "me":
+    XCTAssertNotEqualObjects([self.engine getFrenchCandidates:@"ét"].firstObject, @"et");
+    XCTAssertNotEqualObjects([self.engine getFrenchCandidates:@"mê"].firstObject, @"me");
+}
+
+- (void)testInversionsOrdinalsAbbreviationsAndLearnerRescues {
+    // Inversions & dynamic hyphenated imperative accenting:
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"vasy"].firstObject, @"vas-y");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"estil"].firstObject, @"est-il");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"atil"].firstObject, @"a-t-il");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"puisje"].firstObject, @"puis-je");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"ecoute-la"].firstObject, @"écoute-la");
+
+    // Homophones & learner rescues:
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"la" context:@"celui" autoCommitDefault:NULL].firstObject, @"là");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"cote" context:@"a" autoCommitDefault:NULL].firstObject, @"côté");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"cote" context:@"la" autoCommitDefault:NULL].firstObject, @"côte");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"pret" context:@"je suis" autoCommitDefault:NULL].firstObject, @"prêt");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"pres" context:@"tout" autoCommitDefault:NULL].firstObject, @"près");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"son" context:@"ils" autoCommitDefault:NULL].firstObject, @"sont");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"acceuillir"].firstObject, @"accueillir");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"language"].firstObject, @"langage");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"developement"].firstObject, @"développement");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"malgres"].firstObject, @"malgré");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"xxie"].firstObject, @"XXIe");
+
+    // Ordinal typing right after direct digits ("1" + "ere" -> "1re ", "2" + "eme" -> "2e "):
+    TestInputController *controller = [[TestInputController alloc] init];
+    FakeInsertClient *client = [[FakeInsertClient alloc] init];
+    XCTAssertFalse([controller onKeyEvent:KeyDownEvent(@"1", 18) client:client]);
+    [controller onKeyEvent:KeyDownEvent(@"e", 14) client:client];
+    [controller onKeyEvent:KeyDownEvent(@"r", 15) client:client];
+    [controller onKeyEvent:KeyDownEvent(@"e", 14) client:client];
+    [controller onKeyEvent:KeyDownEvent(@" ", 49) client:client];
+    XCTAssertEqualObjects(client.insertedText, @"re ");
+
+    XCTAssertFalse([controller onKeyEvent:KeyDownEvent(@"2", 19) client:client]);
+    [controller onKeyEvent:KeyDownEvent(@"e", 14) client:client];
+    [controller onKeyEvent:KeyDownEvent(@"m", 46) client:client];
+    [controller onKeyEvent:KeyDownEvent(@"e", 14) client:client];
+    [controller onKeyEvent:KeyDownEvent(@" ", 49) client:client];
+    XCTAssertEqualObjects(client.insertedText, @"e ");
+
+    // Code operator protection ("a+b" must not turn "a" into "à+b"):
+    [controller setOriginalBuffer:@"a"];
+    [controller commitFrenchPunctuation:@"+" client:client];
+    XCTAssertEqualObjects(client.insertedText, @"a+");
+
+    // Abbreviation period ("Mme.") must not wipe sentence context:
+    [controller recordCommittedWord:@"Bonjour"];
+    [controller setOriginalBuffer:@"Mme"];
+    [controller commitFrenchPunctuation:@"." client:client];
+    XCTAssertEqualObjects(client.insertedText, @"Mme.");
+    XCTAssertNotNil([controller recentContext]);
+}
+
 @end

@@ -1,5 +1,6 @@
 #import "WebServer.h"
 #import "ConversionEngine.h"
+#import "InputController.h"
 #import "GCDWebServer.h"
 #import "GCDWebServerDataRequest.h"
 #import "GCDWebServerDataResponse.h"
@@ -33,8 +34,10 @@ static BOOL RequestHasTrustedOrigin(GCDWebServerRequest *request, NSUInteger act
     NSString *origin = request.headers[@"Origin"];
     if (origin.length == 0 || activePort == 0)
         return NO;
-    NSString *expectedOrigin = [NSString stringWithFormat:@"http://localhost:%lu", (unsigned long)activePort];
-    return [origin caseInsensitiveCompare:expectedOrigin] == NSOrderedSame;
+    NSString *localhostOrigin = [NSString stringWithFormat:@"http://localhost:%lu", (unsigned long)activePort];
+    NSString *ipv4LoopbackOrigin = [NSString stringWithFormat:@"http://127.0.0.1:%lu", (unsigned long)activePort];
+    return [origin caseInsensitiveCompare:localhostOrigin] == NSOrderedSame ||
+           [origin caseInsensitiveCompare:ipv4LoopbackOrigin] == NSOrderedSame;
 }
 
 static BOOL VersionIsNewer(NSString *latest, NSString *current) {
@@ -113,8 +116,12 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                                   @"us", @"french", @"french-pc", @"swiss-french", @"canadian-french", @"system"
                               ]];
                               NSString *keyboardLayout = data[KEYBOARD_LAYOUT_KEY];
-                              if ([keyboardLayout isKindOfClass:NSString.class] && [validLayouts containsObject:keyboardLayout])
+                              if ([keyboardLayout isKindOfClass:NSString.class] && [validLayouts containsObject:keyboardLayout]) {
                                   [preference setObject:keyboardLayout forKey:KEYBOARD_LAYOUT_KEY];
+                                  dispatch_async(dispatch_get_main_queue(), ^{
+                                      [[NSNotificationCenter defaultCenter] postNotificationName:PlumeKeyboardLayoutDidChangeNotification object:nil];
+                                  });
+                              }
                           }
 
                           return [GCDWebServerDataResponse responseWithJSONObject:[weakSelf currentPreferencesPayload] ?: @{}];
@@ -154,8 +161,8 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                                                                                 message:@"Untrusted origin"];
 
                           NSArray *captures = [request attributeForKey:GCDWebServerRequestAttribute_RegexCaptures];
-                          NSString *rawKey = captures.firstObject;
-                          NSString *key = [rawKey stringByRemovingPercentEncoding] ?: rawKey;
+                          // GCDWebServer already percent-decodes URL paths before regex matching.
+                          NSString *key = captures.firstObject;
                           if (key.length > 0) {
                               [engine removeSubstitution:key];
                           }

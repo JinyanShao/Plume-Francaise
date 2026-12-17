@@ -2,6 +2,53 @@
 
 Toutes les modifications importantes sont documentées dans ce fichier.
 
+## 1.3.0 — 17 décembre 2026
+
+### Ajouts
+
+- Prise en charge complète des ligatures françaises `œ` et `æ` (`coeur` → `cœur`, `soeur` →
+  `sœur`, `oeuvre` → `œuvre`, `oeuf` → `œuf`, `boeuf` → `bœuf`, `oeil` → `œil`,
+  `chefdoeuvre` → `chef-d’œuvre`, `etcaetera` → `et cætera`), sans jamais dégrader une
+  ligature déjà saisie directement
+- Ajout du **conditionnel présent** (`voudrais`, `pourrais`, `serait`, `aurait`…) et du
+  **subjonctif présent** (`qu’il soit`, `il faut qu’il fasse`, `bien qu’elle ait`…) pour
+  l’ensemble des 415 verbes conjugués (22 377 formes contextuelles), ainsi que l’accord des
+  verbes pronominaux (`elle s’est levée`, `ils se sont trompés`) et l’ajout de verbes
+  courants essentiels (`comprendre`, `apprendre`, `permettre`, `remettre`, `promettre`,
+  `rire`, `sourire`, `pleuvoir`, `valoir`, `suffire`, `préférer`, `accueillir`, `traduire`)
+- Inversion sujet-verbe, impératifs à pronom enclitique, abréviations et ordinaux : `vas-y`,
+  `est-il`, `a-t-il`, `puis-je`, restauration dynamique des accents sur les formes à trait
+  d’union (`ecoute-la` → `écoute-la`), ordinaux conformes (`1er`, `1re`, `2e`, `XXIe` avec
+  correction automatique de `1ere` → `1re` et `2eme` → `2e`) et conservation du contexte de
+  phrase après `Mme.`, `Mlle.`, `Dr.`, `etc.`
+- Extension de la désambiguïsation contextuelle des homographes (`la`/`là`, `cote`/`côte`/
+  `côté`, `pret`/`prêt`, `pres`/`près`, `ils son` → `ils sont`) et correction automatique
+  des erreurs d’orthographe fréquentes chez les apprenants (`acceuillir` → `accueillir`,
+  `language` → `langage`, `developement` → `développement`, `malgres` → `malgré`)
+- Prise en charge native des touches mortes (`^`, `¨`, `` ` ``, `Option+i/e/u`) via
+  `UCKeyTranslate` sur AZERTY, QWERTZ, QWERTY Canada et QWERTY US sans interrompre la
+  composition
+
+### Corrections
+
+- Routage prioritaire des événements clavier vers `InputController`
+  (`IMKCandidatesSendServerKeyEventFirst`) afin que `IMKCandidates` n’intercepte plus
+  `Retour` (sortie brute Plan A), les flèches ou la rangée supérieure AZERTY avant le
+  contrôleur en fenêtre réelle, et suppression du double appel `cancelComposition` lors de la
+  sélection par touches `1–9`
+- Désambiguïsation grammaticale entre verbe conjugué en `-e` et participe passé en `-é`
+  selon le créneau syntaxique (`je trouve`, `il achète`, `elle est arrivée`, `elle est
+  partie`, `je suis allée`, `j’ai mangé`, `il m’a donné`)
+- Accord irrégulier du participe passé avec un COD antéposé (`je les ai pris` / `prises`,
+  `je les ai mis` / `mises`, `je l’ai dû` / `due`, `je les ai dus` / `dues`) et correction
+  des formes de 1re personne de `sortir` (`je sors`) et `repartir` (`je repars`, `suis reparti`)
+- Filtrage phonologique du *h aspiré* (`héros`, `hasard`, `haine`, `honte`…) et des mots
+  anglais courts (`my`, `she`, `june`, `sun`, `git`) pour empêcher toute élision ou
+  conversion abusive, et protection des préfixes accentués tapés sur AZERTY (`ét`, `mê`)
+- Ouverture du dictionnaire SQLite embarqué en mode strictement lecture seule avec cache de
+  requêtes préparées et `mmap`, activation du mode WAL sur la base personnelle, et prise en
+  charge de `127.0.0.1` par le serveur local de préférences
+
 ## 1.2.0 — 16 décembre 2026
 
 ### Ajouts

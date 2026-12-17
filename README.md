@@ -18,11 +18,11 @@ nous all    →  nous allons
 
 ## Features
 
-- Completes missing accents and preserves the input's capitalization.
+- Completes missing accents, French `œ` / `æ` ligatures (`cœur`, `sœur`, `œuvre`, `œuf`), and preserves the input's capitalization.
 - Converts French elisions to the typographic apostrophe (`’`).
 - Applies French spacing before `;`, `:`, `!`, and `?`.
 - Suggests spelling corrections for missing accents, transposed letters, and common mistakes.
-- Suggests conjugations for 405 common verbs in the present, passé composé, imparfait, and futur simple.
+- Suggests conjugations for 415 common verbs across six moods and tenses: présent, passé composé, imparfait, futur simple, conditionnel présent, and subjonctif présent (including reflexive agreement).
 - Uses the preceding subject or object pronoun to rank relevant verb forms.
 - Supports personal substitutions stored on the Mac.
 - Runs natively on both Apple Silicon and Intel Macs.
@@ -31,7 +31,7 @@ nous all    →  nous allons
 
 Plume Française requires macOS 13.5 or later.
 
-1. Download `Plume-Francaise-1.2.0.pkg` from the [Releases page](https://github.com/JinyanShao/Plume-Francaise/releases).
+1. Download `Plume-Francaise-1.3.0.pkg` from the [Releases page](https://github.com/JinyanShao/Plume-Francaise/releases).
 2. Open the package and follow the installer.
 3. Open **System Settings → Keyboard → Input Sources**.
 4. Add **Plume Française** under French if it is not already enabled.

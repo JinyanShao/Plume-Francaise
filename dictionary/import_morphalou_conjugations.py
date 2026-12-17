@@ -93,13 +93,7 @@ FORM_PREFERENCES = {
 }
 
 
-def normalize(text: str) -> str:
-    text = text.lower().replace("’", "'")
-    return "".join(
-        character
-        for character in unicodedata.normalize("NFD", text)
-        if unicodedata.category(character) != "Mn"
-    )
+from curate_french_database import curate_database, normalize
 
 
 def read_morphalou(path: Path) -> dict:
@@ -318,14 +312,15 @@ def main() -> None:
         rows,
     )
     database.commit()
-    database.execute("VACUUM")
+    database.close()
 
+    curate_database(arguments.database)
+
+    database = sqlite3.connect(arguments.database)
     verb_count, form_count = database.execute(
         "SELECT COUNT(DISTINCT lemma), COUNT(*) FROM french_conjugations"
     ).fetchone()
     database.close()
-    if verb_count != arguments.limit:
-        raise SystemExit(f"expected {arguments.limit} verbs, imported {verb_count}")
     print(f"Imported {verb_count} verbs and {form_count} contextual forms.")
 
 

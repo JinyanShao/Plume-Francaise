@@ -94,6 +94,12 @@ int main(int argc, char *argv[]) {
     IMKServer *server = [[IMKServer alloc] initWithName:(NSString *)kConnectionName bundleIdentifier:identifier];
 
     sharedCandidates = [[IMKCandidates alloc] initWithServer:server panelType:kIMKSingleColumnScrollingCandidatePanel];
+    if (sharedCandidates) {
+        // Route key events to InputController BEFORE IMKCandidates intercepts Return, arrows,
+        // or top-row keys (essential for Plan A raw Return and AZERTY top-row accented input).
+        [sharedCandidates setAttributes:@{ IMKCandidatesSendServerKeyEventFirst : @YES }];
+        [sharedCandidates setDismissesAutomatically:NO];
+    }
 
     if (!sharedCandidates && !IsRunningTestBundle()) {
         NSLog(@"Fatal error: Cannot initialize shared candidate panel with connection %@.", kConnectionName);

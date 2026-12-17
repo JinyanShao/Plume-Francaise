@@ -3,6 +3,8 @@
 
 #import "ConversionEngine.h"
 
+extern NSString *const PlumeKeyboardLayoutDidChangeNotification;
+
 @interface InputController : IMKInputController {
     NSMutableString *_composedBuffer;
     NSMutableString *_originalBuffer;
@@ -13,11 +15,15 @@
     NSUInteger _lastModifiers;
     NSEventType _lastEventType;
     NSMutableArray<NSString *> *_recentWords;
+    NSMutableString *_recentDirectDigits;
+    UInt32 _deadKeyState;
     BOOL _hasNavigatedCandidates;
     BOOL _autoCommitDefault;
     NSString *_candidatesSnapshotInput;
     BOOL _swallowNextSpaceAfterPunctuation;
 }
+
++ (instancetype)activeController;
 
 - (NSMutableString *)composedBuffer;
 - (void)setComposedBuffer:(NSString *)string;
