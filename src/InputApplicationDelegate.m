@@ -6,9 +6,12 @@ extern NSUserDefaults *preference;
 static NSString *const kCommitWordWithSpaceKey = @"commitWordWithSpace";
 static NSString *const kGenderAgreementKey = @"genderAgreement";
 static NSString *const kKeyboardLayoutKey = @"keyboardLayout";
+static NSString *const kLearnerModeKey = @"learnerMode";
+static NSString *const kLearnerModeMenuTitle = @"Mode d’aide (Apprenant)";
 
 @implementation InputApplicationDelegate {
     NSMenuItem *_commitWordWithSpaceItem;
+    NSMenuItem *_learnerModeItem;
     NSMenuItem *_genderUnspecifiedItem;
     NSMenuItem *_genderMasculineItem;
     NSMenuItem *_genderFeminineItem;
@@ -26,6 +29,7 @@ static NSString *const kKeyboardLayoutKey = @"keyboardLayout";
         [_menu addItem:[[NSMenuItem alloc] initWithTitle:@"Préférences" action:nil keyEquivalent:@""]];
         [_menu addItem:[NSMenuItem separatorItem]];
         [_menu addItem:[[NSMenuItem alloc] initWithTitle:@"Valider le mot avec Espace" action:nil keyEquivalent:@""]];
+        [_menu addItem:[[NSMenuItem alloc] initWithTitle:kLearnerModeMenuTitle action:nil keyEquivalent:@""]];
 
         NSMenu *genreSubmenu = [[NSMenu alloc] initWithTitle:@"Genre"];
         [genreSubmenu addItem:[[NSMenuItem alloc] initWithTitle:@"Non précisé" action:nil keyEquivalent:@""]];
@@ -69,6 +73,15 @@ static NSString *const kKeyboardLayoutKey = @"keyboardLayout";
     _commitWordWithSpaceItem = [_menu itemWithTitle:@"Valider le mot avec Espace"];
     _commitWordWithSpaceItem.target = self;
     _commitWordWithSpaceItem.action = @selector(toggleCommitWordWithSpace:);
+
+    _learnerModeItem = [_menu itemWithTitle:kLearnerModeMenuTitle];
+    if (!_learnerModeItem) {
+        _learnerModeItem = [[NSMenuItem alloc] initWithTitle:kLearnerModeMenuTitle action:nil keyEquivalent:@""];
+        NSInteger insertIndex = _commitWordWithSpaceItem ? ([_menu indexOfItem:_commitWordWithSpaceItem] + 1) : 2;
+        [_menu insertItem:_learnerModeItem atIndex:MIN(MAX(0, insertIndex), _menu.numberOfItems)];
+    }
+    _learnerModeItem.target = self;
+    _learnerModeItem.action = @selector(toggleLearnerMode:);
 
     NSMenuItem *genreParentItem = [_menu itemWithTitle:@"Genre"];
     NSMenu *genreSubmenu = genreParentItem.submenu;
@@ -116,6 +129,8 @@ static NSString *const kKeyboardLayoutKey = @"keyboardLayout";
         return;
 
     _commitWordWithSpaceItem.state = [preference boolForKey:kCommitWordWithSpaceKey] ? NSControlStateValueOn : NSControlStateValueOff;
+    BOOL learnerEnabled = [preference objectForKey:kLearnerModeKey] ? [preference boolForKey:kLearnerModeKey] : YES;
+    _learnerModeItem.state = learnerEnabled ? NSControlStateValueOn : NSControlStateValueOff;
 
     NSString *gender = [preference stringForKey:kGenderAgreementKey] ?: @"unspecified";
     _genderUnspecifiedItem.state = [gender isEqualToString:@"unspecified"] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -130,6 +145,11 @@ static NSString *const kKeyboardLayoutKey = @"keyboardLayout";
 
 - (void)toggleCommitWordWithSpace:(NSMenuItem *)sender {
     [preference setBool:![preference boolForKey:kCommitWordWithSpaceKey] forKey:kCommitWordWithSpaceKey];
+}
+
+- (void)toggleLearnerMode:(NSMenuItem *)sender {
+    BOOL current = [preference objectForKey:kLearnerModeKey] ? [preference boolForKey:kLearnerModeKey] : YES;
+    [preference setBool:!current forKey:kLearnerModeKey];
 }
 
 - (void)selectGenderAgreement:(NSMenuItem *)sender {

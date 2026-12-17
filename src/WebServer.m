@@ -12,6 +12,7 @@ extern ConversionEngine *engine;
 NSString *COMMIT_WORD_WITH_SPACE_KEY = @"commitWordWithSpace";
 NSString *GENDER_AGREEMENT_KEY = @"genderAgreement";
 NSString *KEYBOARD_LAYOUT_KEY = @"keyboardLayout";
+NSString *LEARNER_MODE_KEY = @"learnerMode";
 
 static BOOL IsWebServerRunningUnderXCTest(void) {
     return NSClassFromString(@"XCTestCase") != nil ||
@@ -65,8 +66,10 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
 }
 
 - (NSDictionary *)currentPreferencesPayload {
+    BOOL learnerMode = [preference objectForKey:LEARNER_MODE_KEY] ? [preference boolForKey:LEARNER_MODE_KEY] : YES;
     return @{
         COMMIT_WORD_WITH_SPACE_KEY : @([preference boolForKey:COMMIT_WORD_WITH_SPACE_KEY]),
+        LEARNER_MODE_KEY : @(learnerMode),
         GENDER_AGREEMENT_KEY : [preference stringForKey:GENDER_AGREEMENT_KEY] ?: @"unspecified",
         KEYBOARD_LAYOUT_KEY : [preference stringForKey:KEYBOARD_LAYOUT_KEY] ?: @"us",
     };
@@ -105,6 +108,11 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                               if (data[COMMIT_WORD_WITH_SPACE_KEY] != nil) {
                                   BOOL commitWordWithSpace = [data[COMMIT_WORD_WITH_SPACE_KEY] boolValue];
                                   [preference setBool:commitWordWithSpace forKey:COMMIT_WORD_WITH_SPACE_KEY];
+                              }
+
+                              if (data[LEARNER_MODE_KEY] != nil) {
+                                  BOOL learnerMode = [data[LEARNER_MODE_KEY] boolValue];
+                                  [preference setBool:learnerMode forKey:LEARNER_MODE_KEY];
                               }
 
                               NSSet *validGenders = [NSSet setWithArray:@[ @"unspecified", @"masculine", @"feminine" ]];

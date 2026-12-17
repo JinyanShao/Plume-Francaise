@@ -14,6 +14,15 @@ import sys
 import unicodedata
 from pathlib import Path
 
+from learner_lexicon import (
+    DUAL_GENDER_EXCLUSIONS,
+    FEMININE_SINGULAR_NOUNS,
+    LEARNER_SHORTHANDS,
+    MASCULINE_SINGULAR_NOUNS,
+    OFFLINE_LOOKUP_CONCEPTS,
+    french_phonetic_key,
+)
+
 SUBJECT_ORDER = ("je", "tu", "il", "elle", "on", "nous", "vous", "ils", "elles")
 
 AVOIR_PRESENT = {
@@ -909,6 +918,8 @@ def curate_database(db_path: Path) -> None:
     columns = {row[1] for row in cursor.execute("PRAGMA table_info(french_words)").fetchall()}
     if "word_length" not in columns:
         cursor.execute("ALTER TABLE french_words ADD COLUMN word_length INTEGER NOT NULL DEFAULT 0")
+    if "phonetic_key" not in columns:
+        cursor.execute("ALTER TABLE french_words ADD COLUMN phonetic_key TEXT NOT NULL DEFAULT ''")
 
     # Remove old ASCII-apostrophe bare prefix artifacts and non-French English loanword noise ("in").
     cursor.executemany(
@@ -975,8 +986,83 @@ def curate_database(db_path: Path) -> None:
     )
 
     cursor.execute("UPDATE french_words SET word_length = length(normalized) WHERE word_length != length(normalized)")
+
+    # Populate phonetic_key for all positive-frequency vocabulary so ear-spelled inputs
+    # can be rescued in sub-millisecond indexed lookups.
+    cursor.execute("UPDATE french_words SET phonetic_key = '' WHERE frequency <= 0 AND phonetic_key != ''")
+    pos_rows = cursor.execute("SELECT normalized, word FROM french_words WHERE frequency > 0").fetchall()
+    cursor.executemany(
+        "UPDATE french_words SET phonetic_key = ? WHERE normalized = ? AND word = ?",
+        [(french_phonetic_key(word), norm, word) for norm, word in pos_rows],
+    )
+
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_french_words_normalized ON french_words(normalized, frequency DESC)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_french_words_length_frequency ON french_words(word_length, frequency DESC)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_french_words_phonetic ON french_words(phonetic_key, frequency DESC)")
+
+    # Build unambiguous singular noun gender table for micro-tags & article auto-correction.
+    h_aspire_set = {
+        "hasard", "haine", "honte", "heros", "haricot", "hibou", "hauteur",
+        "haut", "haie", "hors", "huit", "hall", "handicap", "homard", "hache",
+        "hamster", "hamburger", "hockey", "harpe", "onze", "oui", "yacht", "yaourt", "yoga", "yen",
+    }
+    cursor.executescript(
+        """
+        DROP TABLE IF EXISTS french_noun_genders;
+        CREATE TABLE french_noun_genders (
+            normalized TEXT PRIMARY KEY,
+            word TEXT NOT NULL,
+            gender TEXT NOT NULL,
+            elides INTEGER NOT NULL DEFAULT 0
+        );
+        DROP TABLE IF EXISTS french_shorthands;
+        CREATE TABLE french_shorthands (
+            key TEXT PRIMARY KEY,
+            expansion TEXT NOT NULL,
+            hint TEXT NOT NULL
+        );
+        DROP TABLE IF EXISTS french_lookup;
+        CREATE TABLE french_lookup (
+            query_key TEXT NOT NULL,
+            french_word TEXT NOT NULL,
+            pos_tag TEXT NOT NULL,
+            gloss TEXT NOT NULL,
+            priority INTEGER NOT NULL,
+            PRIMARY KEY (query_key, french_word)
+        );
+        CREATE INDEX idx_french_lookup_query ON french_lookup(query_key, priority DESC);
+        """
+    )
+
+    noun_rows = []
+    for gender_code, word_list in (("m", MASCULINE_SINGULAR_NOUNS), ("f", FEMININE_SINGULAR_NOUNS)):
+        for noun in word_list:
+            norm_noun = normalize(noun)
+            if norm_noun in DUAL_GENDER_EXCLUSIONS or not norm_noun:
+                continue
+            elides = int(norm_noun[0] in ("a", "e", "i", "o", "u", "y", "h") and norm_noun not in h_aspire_set)
+            noun_rows.append((norm_noun, noun, gender_code, elides))
+    cursor.executemany(
+        "INSERT OR REPLACE INTO french_noun_genders(normalized, word, gender, elides) VALUES (?, ?, ?, ?)",
+        noun_rows,
+    )
+
+    cursor.executemany(
+        "INSERT OR REPLACE INTO french_shorthands(key, expansion, hint) VALUES (?, ?, ?)",
+        [(normalize(k), exp, hint) for k, exp, hint in LEARNER_SHORTHANDS],
+    )
+
+    lookup_rows = []
+    for concept_idx, (fr_word, pos_tag, gloss, keys) in enumerate(OFFLINE_LOOKUP_CONCEPTS):
+        base_prio = 1000 - concept_idx
+        for key_idx, raw_key in enumerate(keys):
+            clean_key = raw_key.strip().lower().replace(" ", "").replace("-", "")
+            if clean_key:
+                lookup_rows.append((clean_key, fr_word, pos_tag, gloss, base_prio * 10 - key_idx))
+    cursor.executemany(
+        "INSERT OR REPLACE INTO french_lookup(query_key, french_word, pos_tag, gloss, priority) VALUES (?, ?, ?, ?, ?)",
+        lookup_rows,
+    )
 
     repair_and_expand_conjugations(cursor)
 

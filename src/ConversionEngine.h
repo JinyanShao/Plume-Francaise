@@ -1,9 +1,13 @@
 #import "FMDB.h"
 #import <Cocoa/Cocoa.h>
 
+extern NSString *const PlumeCandidateAnnotationSeparator;
+
 @interface ConversionEngine : NSObject
 
 + (instancetype)sharedEngine;
++ (NSString *)stripCandidateAnnotation:(NSString *)candidateString;
+
 - (instancetype)initWithFrenchDatabasePath:(NSString *)frenchDbPath
                   substitutionDatabasePath:(NSString *)subDbPath;
 
@@ -11,6 +15,18 @@
 - (NSArray *)getFrenchCandidates:(NSString *)originalInput
                          context:(NSString *)context
                autoCommitDefault:(BOOL *)autoCommitDefault;
+- (NSArray<NSString *> *)annotatedDisplayCandidatesForCandidates:(NSArray<NSString *> *)candidates
+                                                   originalInput:(NSString *)originalInput
+                                                         context:(NSString *)context;
+
+- (NSDictionary *)articleCorrectionForInput:(NSString *)originalInput
+                                    context:(NSString *)context
+                              precedingWord:(NSString *)precedingWord
+                             resolvedTarget:(NSString *)resolvedTarget;
+- (NSArray<NSDictionary *> *)lookupFrenchForReverseQuery:(NSString *)query maxResults:(NSInteger)max;
+- (NSString *)frenchPhoneticKey:(NSString *)text;
+- (NSString *)genderLabelForNormalizedWord:(NSString *)normalizedWord;
+
 - (NSArray *)getFrenchConjugations:(NSString *)input maxResults:(NSInteger)max;
 - (NSArray *)getFrenchConjugations:(NSString *)input context:(NSString *)context maxResults:(NSInteger)max;
 - (NSArray *)getFrenchSpellingCorrections:(NSString *)input maxResults:(NSInteger)max;
@@ -25,10 +41,6 @@
 - (void)recordWordSelection:(NSString *)word forInput:(NSString *)input;
 - (void)resetLearnedSelections;
 
-// Written from the web server's background queue (add/removeSubstitution) and read from
-// the main thread while typing (getFrenchCandidates:). Keep this atomic (the default) and
-// always replace the whole dictionary rather than mutating it in place, so a reader never
-// observes a partially-updated value.
 @property NSDictionary *substitutions;
 
 @end

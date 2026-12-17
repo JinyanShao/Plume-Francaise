@@ -90,6 +90,7 @@ static NSError *stubError;
 
     XCTAssertEqual(status, 200);
     XCTAssertNotNil(json[@"commitWordWithSpace"]);
+    XCTAssertNotNil(json[@"learnerMode"]);
     XCTAssertNotNil(json[@"keyboardLayout"]);
 }
 
@@ -101,6 +102,7 @@ static NSError *stubError;
                                                   origin:[self trustedOrigin]
                                                     body:@{
                                                         @"commitWordWithSpace" : @YES,
+                                                        @"learnerMode" : @NO,
                                                         @"genderAgreement" : @"feminine",
                                                         @"keyboardLayout" : @"french",
                                                     }];
@@ -108,6 +110,7 @@ static NSError *stubError;
 
     XCTAssertEqual(status, 200);
     XCTAssertEqualObjects(json[@"commitWordWithSpace"], @YES);
+    XCTAssertEqualObjects(json[@"learnerMode"], @NO);
     XCTAssertEqualObjects(json[@"genderAgreement"], @"feminine");
     XCTAssertEqualObjects(json[@"keyboardLayout"], @"french");
 
@@ -117,6 +120,7 @@ static NSError *stubError;
                                                        origin:[self trustedOrigin]
                                                          body:@{
                                                              @"commitWordWithSpace" : @YES,
+                                                             @"learnerMode" : @YES,
                                                              @"genderAgreement" : @"unspecified",
                                                              @"keyboardLayout" : @"us",
                                                          }];

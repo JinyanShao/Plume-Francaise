@@ -2,6 +2,43 @@
 
 Toutes les modifications importantes sont documentées dans ce fichier.
 
+## 1.4.0 — 17 décembre 2026
+
+### Ajouts
+
+- **Mode d’aide (`Mode Apprenant`)** activable et désactivable en un clic depuis le menu de
+  saisie de la barre des menus et la page de préférences (activé par défaut) :
+  - **Coach de conjugaison depuis l’infinitif** : taper directement l’infinitif après un
+    sujet propose immédiatement les formes conjuguées et accordées (`je vouloir` → `veux` /
+    `voudrais`, `il faut que tu faire` → `fasses`, `nous prendre` → `prenons`, `j’ai manger`
+    → `mangé`, `elle s’est lever` → `levée`) tout en préservant l’infinitif après un verbe
+    semi-auxiliaire ou une préposition (`je veux manger`, `avant de partir`)
+  - **Étiquettes grammaticales discrètes dans la fenêtre de candidats** (`présent`,
+    `cond. (politesse)`, `subjonctif`, `imparfait`, `futur`, `passé composé`, `masc.`,
+    `fém.`), automatiquement retirées lors de l’insertion du texte
+  - **Sauvetage phonétique français (`phonetic_key`)** indexé sur plus de 95 000 entrées du
+    dictionnaire SQLite pour corriger en moins d’une milliseconde les mots écrits « à
+    l’oreille » (`farmacie` → `pharmacie`, `indepandant` → `indépendant`, `aparteman` →
+    `appartement`, `opital` → `hôpital`, confusions `an/en`, `ain/in/ein`, `eau/au/o`,
+    `ph/f`, `qu/k`, consonnes doubles et lettres muettes finales)
+  - **Genre des noms et correction rétroactive automatique du déterminant** sur 546 noms
+    singuliers courants non ambigus (en excluant les homographes bi-genres tels que `livre`,
+    `tour`, `page`, `poste`, `mode`, `mémoire` ainsi que les pronoms clitiques objets comme
+    `il le montre`) : `la probleme` → `le problème`, `La probleme` → `Le problème`,
+    `un maison` → `une maison`, `ma idee` → `mon idée`, `cette arbre` → `cet arbre`,
+    `le ecole` → `l’école`
+  - **Abréviations courantes et formules professionnelles d’e-mail** : `cad` →
+    `c’est-à-dire`, `qqc` → `quelque chose`, `qqn` → `quelqu’un`, `bcp` → `beaucoup`,
+    `pcq` → `parce que`, `tjrs` → `toujours`, `auj` → `aujourd’hui`, `rdv` → `rendez-vous`,
+    `pk` → `pourquoi`, `dsl` → `désolé` / `désolée` (selon le genre configuré), `bjr` →
+    `Bonjour,`, `cdlt` → `Cordialement,`, `bcdlt` → `Bien cordialement,`, `cdltf`, `mrcb`,
+    `jmp`, `dlatt`
+- **Recherche inversée `?mot` 100 % locale et hors-ligne** (499 clés de recherche en anglais,
+  pinyin et chinois vers les expressions françaises idiomatiques, avec étiquette grammaticale
+  et glose bilingue : `?deadline` → `date limite`, `?yuyue` / `?预约` → `rendez-vous`,
+  `?baoxiao` / `?报销` → `remboursement`, `?internship` / `?shixi` → `stage`), sans aucune
+  requête réseau et sans perturber la saisie normale du point d’interrogation (`?`)
+
 ## 1.3.0 — 17 décembre 2026
 
 ### Ajouts

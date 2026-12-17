@@ -16,6 +16,8 @@ extern NSString *const PlumeKeyboardLayoutDidChangeNotification;
     NSEventType _lastEventType;
     NSMutableArray<NSString *> *_recentWords;
     NSMutableString *_recentDirectDigits;
+    NSString *_lastCommittedSurfaceWord;
+    NSString *_lastCommittedRawOutput;
     UInt32 _deadKeyState;
     BOOL _hasNavigatedCandidates;
     BOOL _autoCommitDefault;

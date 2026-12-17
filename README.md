@@ -21,8 +21,13 @@ nous all    →  nous allons
 - Completes missing accents, French `œ` / `æ` ligatures (`cœur`, `sœur`, `œuvre`, `œuf`), and preserves the input's capitalization.
 - Converts French elisions to the typographic apostrophe (`’`).
 - Applies French spacing before `;`, `:`, `!`, and `?`.
-- Suggests spelling corrections for missing accents, transposed letters, and common mistakes.
+- Suggests spelling corrections for missing accents, transposed letters, ear-spelled French words (`farmacie` → `pharmacie`, `indepandant` → `indépendant`, `aparteman` → `appartement`), and common mistakes.
 - Suggests conjugations for 415 common verbs across six moods and tenses: présent, passé composé, imparfait, futur simple, conditionnel présent, and subjonctif présent (including reflexive agreement).
+- Includes a toggleable **Learner Assistant Mode (`Mode d’aide`)**:
+  - **Verb Coach**: type an infinitive directly after a subject (`je vouloir` → `veux` / `voudrais`, `il faut que tu faire` → `fasses`, `j'ai manger` → `mangé`) with tense micro-tags (`présent`, `cond. (politesse)`, `subjonctif`).
+  - **Noun Gender Micro-Tags & Article Auto-Fix**: displays `masc.` / `fém.` on unambiguous singular nouns and automatically fixes mismatched preceding determiners (`la probleme` → `le problème`, `ma idee` → `mon idée`, `cette arbre` → `cet arbre`).
+  - **French Shorthand Pack**: expands everyday and professional email shorthands (`cad` → `c’est-à-dire`, `qqc` → `quelque chose`, `cdlt` → `Cordialement,`, `rdv` → `rendez-vous`).
+  - **100% Local `?` Reverse Lookup**: type `?deadline`, `?yuyue`, or `?预约` to look up idiomatic French expressions completely offline.
 - Uses the preceding subject or object pronoun to rank relevant verb forms.
 - Supports personal substitutions stored on the Mac.
 - Runs natively on both Apple Silicon and Intel Macs.
@@ -31,7 +36,7 @@ nous all    →  nous allons
 
 Plume Française requires macOS 13.5 or later.
 
-1. Download `Plume-Francaise-1.3.0.pkg` from the [Releases page](https://github.com/JinyanShao/Plume-Francaise/releases).
+1. Download `Plume-Francaise-1.4.0.pkg` from the [Releases page](https://github.com/JinyanShao/Plume-Francaise/releases).
 2. Open the package and follow the installer.
 3. Open **System Settings → Keyboard → Input Sources**.
 4. Add **Plume Française** under French if it is not already enabled.
@@ -62,6 +67,10 @@ Personal substitutions, grammatical gender agreement, and physical keyboard layo
 | `ca` | `ça` | French spelling ranked before less likely alternatives |
 | `nous all` | `nous allons` | Subject-aware conjugation |
 | `je suis all` | `je suis allé` | Passé composé suggestion |
+| `je vouloir` | `je veux` / `voudrais` | Verb Coach conjugation from infinitive |
+| `farmacie` | `pharmacie` | Phonetic skeleton rescue |
+| `la probleme` | `le problème` | Automatic gender article correction |
+| `?deadline` | `date limite` | 100% local offline reverse lookup |
 | `bonjour!` | `bonjour ! ` | French punctuation spacing |
 
 Suggestions depend on the available dictionary entries and the recent words in the current typing session.

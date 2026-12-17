@@ -69,6 +69,7 @@ int main(int argc, const char *argv[]) {
             @"commitWordWithSpace" : @YES,
             @"genderAgreement" : @"unspecified",
             @"keyboardLayout" : @"us",
+            @"learnerMode" : @YES,
         }];
 
         engine = [ConversionEngine sharedEngine];

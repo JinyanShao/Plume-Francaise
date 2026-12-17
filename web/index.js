@@ -1,4 +1,5 @@
 const commitWordWithSpace = document.querySelector("#commitWordWithSpace");
+const learnerMode = document.querySelector("#learnerMode");
 const genderAgreement = document.querySelector("#genderAgreement");
 const keyboardLayout = document.querySelector("#keyboardLayout");
 const substitutionForm = document.querySelector("#substitutionForm");
@@ -70,6 +71,7 @@ function renderSubstitutions(substitutions) {
 async function loadPreference() {
   const preference = await requestJSON("/preference");
   commitWordWithSpace.checked = Boolean(preference.commitWordWithSpace);
+  learnerMode.checked = preference.learnerMode !== undefined ? Boolean(preference.learnerMode) : true;
   genderAgreement.value = preference.genderAgreement || "unspecified";
   keyboardLayout.value = preference.keyboardLayout || "us";
 }
@@ -79,6 +81,7 @@ async function savePreference() {
     method: "POST",
     body: JSON.stringify({
       commitWordWithSpace: commitWordWithSpace.checked,
+      learnerMode: learnerMode.checked,
       genderAgreement: genderAgreement.value,
       keyboardLayout: keyboardLayout.value,
     }),
@@ -108,6 +111,7 @@ substitutionForm.addEventListener("submit", async (event) => {
 });
 
 commitWordWithSpace.addEventListener("change", savePreference);
+learnerMode.addEventListener("change", savePreference);
 genderAgreement.addEventListener("change", savePreference);
 keyboardLayout.addEventListener("change", savePreference);
 

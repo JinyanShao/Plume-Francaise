@@ -71,6 +71,7 @@ void initPreference() {
         @"commitWordWithSpace" : @YES,
         @"genderAgreement" : @"unspecified",
         @"keyboardLayout" : @"us",
+        @"learnerMode" : @YES,
     };
     [preference registerDefaults:defaultPrefs];
 }

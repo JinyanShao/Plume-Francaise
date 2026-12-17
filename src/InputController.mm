@@ -42,6 +42,10 @@ static BOOL IsFrenchInputLetter(unichar ch) {
     return NO;
 }
 
+static BOOL IsReverseLookupQueryChar(unichar ch) {
+    return IsFrenchInputLetter(ch) || (ch >= 0x4E00 && ch <= 0x9FFF);
+}
+
 static BOOL IsTechnicalLiteralPunctuation(NSString *punctuation) {
     static NSSet *technical;
     static dispatch_once_t onceToken;
@@ -376,37 +380,107 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     return original;
 }
 
+- (BOOL)tryApplyPrecedingArticleCorrectionForWord:(NSString *)cleanWord
+                                    originalInput:(NSString *)original
+                                   trailingSuffix:(NSString *)trailingSuffix
+                                           client:(id)targetClient {
+    if (_lastCommittedSurfaceWord.length == 0 || _lastCommittedRawOutput.length == 0 ||
+        ![_lastCommittedRawOutput hasSuffix:@" "] || !targetClient ||
+        ![targetClient respondsToSelector:@selector(selectedRange)]) {
+        return NO;
+    }
+
+    NSDictionary *correction = [engine articleCorrectionForInput:original
+                                                         context:[self recentContext]
+                                                   precedingWord:_lastCommittedSurfaceWord
+                                                  resolvedTarget:cleanWord];
+    if (!correction)
+        return NO;
+
+    // Clear active preedit first so selectedRange sits right after _lastCommittedRawOutput.
+    if ([targetClient respondsToSelector:@selector(setMarkedText:selectionRange:replacementRange:)]) {
+        [targetClient setMarkedText:@""
+                     selectionRange:NSMakeRange(0, 0)
+                   replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+    }
+
+    NSRange sel = [targetClient selectedRange];
+    NSUInteger prevLen = _lastCommittedRawOutput.length;
+    if (sel.location == NSNotFound || sel.location < prevLen)
+        return NO;
+
+    NSRange replaceRange = NSMakeRange(sel.location - prevLen, prevLen);
+    if ([targetClient respondsToSelector:@selector(stringFromRange:actualRange:)]) {
+        NSRange actual = NSMakeRange(0, 0);
+        NSString *precedingText = [targetClient stringFromRange:replaceRange actualRange:&actual];
+        if (precedingText && ![precedingText isEqualToString:_lastCommittedRawOutput]) {
+            return NO;
+        }
+    }
+
+    NSString *combinedPhrase = correction[@"combinedPhrase"];
+    NSString *fullReplacement = [combinedPhrase stringByAppendingString:(trailingSuffix ?: @"")];
+
+    if (_recentWords.count > 0 && correction[@"correctedDeterminer"]) {
+        _recentWords[_recentWords.count - 1] = correction[@"correctedDeterminer"];
+    }
+    [self recordCommittedWord:cleanWord];
+
+    [targetClient insertText:fullReplacement replacementRange:replaceRange];
+    _lastCommittedSurfaceWord = [cleanWord copy];
+    _lastCommittedRawOutput = [fullReplacement copy];
+    return YES;
+}
+
 - (void)commitText:(NSString *)text
     withTrailingSpace:(BOOL)addSpace
        recordLearning:(BOOL)recordLearning
                client:(id)sender {
     NSString *original = [self originalBuffer];
-    if (text.length == 0)
-        text = original;
+    NSString *cleanText = [ConversionEngine stripCandidateAnnotation:text];
+    if (cleanText.length == 0)
+        cleanText = original;
 
-    if (recordLearning && original.length > 0 && _recentDirectDigits.length == 0) {
-        [engine recordWordSelection:text forInput:original];
-    }
-    if (_recentDirectDigits.length > 0) {
-        [self recordCommittedWord:[_recentDirectDigits stringByAppendingString:text]];
-    } else {
-        [self recordCommittedWord:text];
+    BOOL isReverseLookup = [original hasPrefix:@"?"];
+    if (recordLearning && original.length > 0 && _recentDirectDigits.length == 0 && !isReverseLookup) {
+        [engine recordWordSelection:cleanText forInput:original];
     }
 
-    NSString *output = text;
-    if (addSpace && output.length > 0) {
-        unichar lastChar = [output characterAtIndex:output.length - 1];
-        BOOL isPureNumber = [[output stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length] == 0;
+    NSString *trailingSpace = @"";
+    if (addSpace && cleanText.length > 0) {
+        unichar lastChar = [cleanText characterAtIndex:cleanText.length - 1];
+        BOOL isPureNumber = [[cleanText stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length] == 0;
         if (!isPureNumber && lastChar != '\'' && lastChar != 0x2019) {
-            output = [NSString stringWithFormat:@"%@ ", output];
+            trailingSpace = @" ";
         }
     }
 
+    id targetClient = sender ?: _currentClient ?: [self client];
+    if (_recentDirectDigits.length == 0 && !isReverseLookup &&
+        [self tryApplyPrecedingArticleCorrectionForWord:cleanText
+                                          originalInput:original
+                                         trailingSuffix:trailingSpace
+                                                 client:targetClient]) {
+        _recentDirectDigits = nil;
+        _deadKeyState = 0;
+        _swallowNextSpaceAfterPunctuation = NO;
+        [self reset];
+        return;
+    }
+
+    if (_recentDirectDigits.length > 0) {
+        [self recordCommittedWord:[_recentDirectDigits stringByAppendingString:cleanText]];
+    } else if (![cleanText isEqualToString:@"?"]) {
+        [self recordCommittedWord:cleanText];
+    }
+
+    NSString *output = [cleanText stringByAppendingString:trailingSpace];
     _recentDirectDigits = nil;
     _deadKeyState = 0;
     _swallowNextSpaceAfterPunctuation = NO;
-    id targetClient = sender ?: _currentClient ?: [self client];
     [targetClient insertText:output replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+    _lastCommittedSurfaceWord = [cleanText copy];
+    _lastCommittedRawOutput = [output copy];
     [self reset];
 }
 
@@ -425,6 +499,8 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
         if (hasBufferedText && keyCode == KEY_DELETE) {
             return [self deleteBackward:sender];
         }
+        _lastCommittedSurfaceWord = nil;
+        _lastCommittedRawOutput = nil;
         if (hasBufferedText) {
             [self commitComposition:sender];
         }
@@ -450,6 +526,12 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     if (keyCode == KEY_RETURN || keyCode == KEY_KEYPAD_ENTER) {
         _swallowNextSpaceAfterPunctuation = NO;
         if (hasBufferedText) {
+            // Standalone "?" followed by Return commits "?" and lets Return pass through to send/newline.
+            if ([bufferedText isEqualToString:@"?"]) {
+                [self commitText:@"?" withTrailingSpace:NO recordLearning:NO client:sender];
+                [self resetContext];
+                return NO;
+            }
             if (_hasNavigatedCandidates && [self composedBuffer].length > 0) {
                 [self commitText:[self composedBuffer] withTrailingSpace:NO recordLearning:YES client:sender];
             } else {
@@ -544,10 +626,19 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     }
 
     unichar ch = [characters characterAtIndex:0];
-    if (IsFrenchInputLetter(ch)) {
+    if (IsFrenchInputLetter(ch) || ([bufferedText hasPrefix:@"?"] && IsReverseLookupQueryChar(ch))) {
         _swallowNextSpaceAfterPunctuation = NO;
         [self originalBufferAppend:characters client:sender];
         [self refreshCandidateWindow];
+        return YES;
+    }
+
+    // Start provisional offline reverse-lookup mode when "?" is typed with an empty buffer;
+    // do not open the candidate panel until at least one query character follows "?".
+    if (!hasBufferedText && [characters isEqualToString:@"?"]) {
+        _swallowNextSpaceAfterPunctuation = NO;
+        _recentDirectDigits = nil;
+        [self originalBufferAppend:@"?" client:sender];
         return YES;
     }
 
@@ -589,8 +680,9 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
                     }
                 }
                 if (candidate.length > 0) {
+                    NSString *cleanCand = [ConversionEngine stripCandidateAnnotation:candidate];
                     BOOL addSpace = [preference boolForKey:@"commitWordWithSpace"];
-                    [self commitText:candidate withTrailingSpace:addSpace recordLearning:YES client:sender];
+                    [self commitText:cleanCand withTrailingSpace:addSpace recordLearning:YES client:sender];
                     return YES;
                 }
             }
@@ -648,29 +740,47 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     if (text.length == 0)
         text = original;
 
-    if (shouldLearn && original.length > 0 && _recentDirectDigits.length == 0) {
-        [engine recordWordSelection:text forInput:original];
+    NSString *cleanText = [ConversionEngine stripCandidateAnnotation:text];
+    if (cleanText.length == 0)
+        cleanText = original;
+
+    if (shouldLearn && original.length > 0 && _recentDirectDigits.length == 0 && ![original hasPrefix:@"?"]) {
+        [engine recordWordSelection:cleanText forInput:original];
     }
-    [self recordCommittedWord:text];
 
     NSSet *spacedPunctuation = [NSSet setWithArray:@[ @";", @":", @"!", @"?" ]];
     NSSet *sentenceEndings = [NSSet setWithArray:@[ @".", @"!", @"?" ]];
     BOOL insertedTrailingSpace = NO;
-    BOOL preserveAbbreviationContext = [punctuation isEqualToString:@"."] && IsNonSentenceEndingAbbreviation(text);
+    BOOL preserveAbbreviationContext = [punctuation isEqualToString:@"."] && IsNonSentenceEndingAbbreviation(cleanText);
 
-    if (!isTechnical && [spacedPunctuation containsObject:punctuation]) {
-        text = [NSString stringWithFormat:@"%@\u202F%@ ", text, punctuation];
+    NSString *punctSuffix = punctuation;
+    if (!isTechnical && [spacedPunctuation containsObject:punctuation] && ![original isEqualToString:@"?"]) {
+        punctSuffix = [NSString stringWithFormat:@"\u202F%@ ", punctuation];
         insertedTrailingSpace = YES;
     } else if ([punctuation isEqualToString:@","]) {
-        text = [NSString stringWithFormat:@"%@%@ ", text, punctuation];
+        punctSuffix = [NSString stringWithFormat:@"%@ ", punctuation];
         insertedTrailingSpace = YES;
-    } else {
-        text = [text stringByAppendingString:punctuation];
     }
 
     _recentDirectDigits = nil;
     id targetClient = sender ?: _currentClient ?: [self client];
-    [targetClient insertText:text replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+    if (!isTechnical && ![original hasPrefix:@"?"] &&
+        [self tryApplyPrecedingArticleCorrectionForWord:cleanText
+                                          originalInput:original
+                                         trailingSuffix:punctSuffix
+                                                 client:targetClient]) {
+        [self reset];
+        _swallowNextSpaceAfterPunctuation = insertedTrailingSpace;
+        if ([sentenceEndings containsObject:punctuation] && !preserveAbbreviationContext)
+            [self resetContext];
+        return;
+    }
+
+    [self recordCommittedWord:cleanText];
+    NSString *finalOut = [cleanText stringByAppendingString:punctSuffix];
+    [targetClient insertText:finalOut replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+    _lastCommittedSurfaceWord = [cleanText copy];
+    _lastCommittedRawOutput = [finalOut copy];
     [self reset];
     _swallowNextSpaceAfterPunctuation = insertedTrailingSpace;
     if ([sentenceEndings containsObject:punctuation] && !preserveAbbreviationContext)
@@ -737,6 +847,8 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 - (void)resetContext {
     [_recentWords removeAllObjects];
     _recentDirectDigits = nil;
+    _lastCommittedSurfaceWord = nil;
+    _lastCommittedRawOutput = nil;
 }
 
 - (NSString *)recentContext {
@@ -847,30 +959,37 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     [self ensureCandidatesUpToDate];
     _currentCandidateIndex = 1;
     _hasNavigatedCandidates = NO;
+    if (sender != nil) {
+        return [engine annotatedDisplayCandidatesForCandidates:_candidates
+                                                 originalInput:[self originalBuffer]
+                                                       context:[self recentContext]];
+    }
     return [_candidates copy];
 }
 
 - (void)candidateSelectionChanged:(NSAttributedString *)candidateString {
-    [self _updateComposedBuffer:candidateString];
+    NSString *cleanCandidate = [ConversionEngine stripCandidateAnnotation:candidateString.string];
+    [self setComposedBuffer:cleanCandidate];
 
-    NSUInteger selectedIndex = [_candidates indexOfObject:candidateString.string];
+    NSUInteger selectedIndex = [_candidates indexOfObject:cleanCandidate];
     if (selectedIndex != NSNotFound)
         _currentCandidateIndex = (NSInteger)selectedIndex + 1;
 
     if (_hasNavigatedCandidates)
-        [self showPreeditString:candidateString.string];
+        [self showPreeditString:cleanCandidate];
 
     _insertionIndex = [self originalBuffer].length;
 }
 
 - (void)candidateSelected:(NSAttributedString *)candidateString {
-    [self _updateComposedBuffer:candidateString];
+    NSString *cleanCandidate = [ConversionEngine stripCandidateAnnotation:candidateString.string];
+    [self setComposedBuffer:cleanCandidate];
     BOOL addSpace = [preference boolForKey:@"commitWordWithSpace"];
-    [self commitText:candidateString.string withTrailingSpace:addSpace recordLearning:YES client:_currentClient];
+    [self commitText:cleanCandidate withTrailingSpace:addSpace recordLearning:YES client:_currentClient];
 }
 
 - (void)_updateComposedBuffer:(NSAttributedString *)candidateString {
-    [self setComposedBuffer:candidateString.string];
+    [self setComposedBuffer:[ConversionEngine stripCandidateAnnotation:candidateString.string]];
 }
 
 - (void)applyKeyboardLayoutForClient:(id)sender {
