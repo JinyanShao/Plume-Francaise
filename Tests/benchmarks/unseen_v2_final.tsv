@@ -1,0 +1,71 @@
+input	expected	context	category
+tujour	toujours		a1_a2_daily_v2
+bokup	beaucoup		a1_a2_daily_v2
+aujordui	aujourd’hui		a1_a2_daily_v2
+maintnan	maintenant		a1_a2_daily_v2
+vremon	vraiment		a1_a2_daily_v2
+trobien	très bien		a1_a2_daily_v2
+pask	parce que		a1_a2_daily_v2
+jenese	je ne sais		a1_a2_daily_v2
+frensh	français		a1_a2_daily_v2
+anglai	anglais		a1_a2_daily_v2
+shinwa	chinois		a1_a2_daily_v2
+travaye	travailler		a1_a2_daily_v2
+manje	manger	je vais	a1_a2_daily_v2
+buv	buvez	vous	a1_a2_daily_v2
+dormi	dormir	je veux	a1_a2_daily_v2
+ekrir	écrire	pour	a1_a2_daily_v2
+komprandr	comprendre	pour	a1_a2_daily_v2
+aprandr	apprendre	pour	a1_a2_daily_v2
+rekontr	rencontre	une	a1_a2_daily_v2
+shwaz	choisir	pour	a1_a2_daily_v2
+magsin	magasin	le	a1_a2_daily_v2
+ospytal	hôpital	l’	a1_a2_daily_v2
+medsen	médecin	le	a1_a2_daily_v2
+profeser	professeur	le	a1_a2_daily_v2
+teori	théorie	la	b1_c1_vocab_v2
+pratik	pratique	la	b1_c1_vocab_v2
+sykoloji	psychologie	la	b1_c1_vocab_v2
+arkeoloji	archéologie	l’	b1_c1_vocab_v2
+jeoloji	géologie	la	b1_c1_vocab_v2
+ekoloj	écologie	l’	b1_c1_vocab_v2
+kalifikasion	qualification	une	b1_c1_vocab_v2
+frekans	fréquence	la	b1_c1_vocab_v2
+influans	influence	l’	b1_c1_vocab_v2
+konfians	confiance	la	b1_c1_vocab_v2
+ekspresion	expression	une	b1_c1_vocab_v2
+et	est	il	homophone_resolvable_v2
+est	et	toi	homophone_resolvable_v2
+a	à	aller	homophone_resolvable_v2
+a	a	il	homophone_resolvable_v2
+ont	on	si	homophone_resolvable_v2
+ces	ses	avec	homophone_resolvable_v2
+leur	leurs	avec	homophone_resolvable_v2
+plutot	plutôt	c’est	homophone_resolvable_v2
+mur	mûr	un fruit	homophone_resolvable_v2
+tache	tâche	une grande	homophone_resolvable_v2
+du	dû	il a	homophone_resolvable_v2
+sur	sûr	bien	homophone_resolvable_v2
+la	là	par	homophone_resolvable_v2
+sava	ça va		phrase_spoken_v2
+mersibokU	merci beaucoup		phrase_spoken_v2
+padytU	pas du tout		phrase_spoken_v2
+onva	on va		phrase_spoken_v2
+jeveu	je veux		phrase_spoken_v2
+jepeu	je peux		phrase_spoken_v2
+jevai	je vais		phrase_spoken_v2
+tUlemOnd	tout le monde		phrase_spoken_v2
+setU	c’est tout		phrase_spoken_v2
+sebon	c’est bon		phrase_spoken_v2
+ilfO	il faut		phrase_spoken_v2
+aujourd’hui	aujourd’hui		normal_and_tech_v2
+pourquoi	pourquoi		normal_and_tech_v2
+comment	comment		normal_and_tech_v2
+ensemble	ensemble	travailler	normal_and_tech_v2
+const	const		normal_and_tech_v2
+class	class		normal_and_tech_v2
+struct	struct		normal_and_tech_v2
+vector	vector		normal_and_tech_v2
+deploy	deploy		normal_and_tech_v2
+github	github		normal_and_tech_v2
+typescript	typescript		normal_and_tech_v2

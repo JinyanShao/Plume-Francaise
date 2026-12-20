@@ -2,6 +2,8 @@
 
 #import <AppKit/NSSpellChecker.h>
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <sqlite3.h>
@@ -49,13 +51,30 @@ static BOOL IsEnglishSpellCheckedWord(NSString *word) {
         if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')))
             return NO;
     }
+    NSString *key = [word lowercaseString];
+    static NSSet *techEnglishTokens;
+    static dispatch_once_t techOnce;
+    dispatch_once(&techOnce, ^{
+        techEnglishTokens = [NSSet setWithArray:@[
+            @"const", @"struct", @"enum", @"impl", @"async", @"await", @"github", @"gitlab",
+            @"typescript", @"javascript", @"python", @"docker", @"kubernetes", @"kubectl",
+            @"webpack", @"vite", @"npm", @"pnpm", @"yarn", @"json", @"yaml", @"toml",
+            @"http", @"https", @"localhost", @"oauth", @"jwt", @"sql", @"sqlite", @"regex",
+            @"mutex", @"stdin", @"stdout", @"stderr", @"argv", @"argc", @"nullptr", @"sizeof",
+            @"typedef", @"println", @"func", @"var", @"let", @"boolean", @"tuple", @"hashmap",
+            @"frontend", @"backend", @"devops", @"webhook", @"endpoint", @"status", @"import",
+            @"export", @"return", @"vector", @"deploy"
+        ]];
+    });
+    if ([techEnglishTokens containsObject:key])
+        return YES;
+
     static NSCache<NSString *, NSNumber *> *englishCache;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         englishCache = [[NSCache alloc] init];
         englishCache.countLimit = 512;
     });
-    NSString *key = [word lowercaseString];
     NSNumber *cached = [englishCache objectForKey:key];
     if (cached != nil)
         return cached.boolValue;
@@ -238,106 +257,238 @@ static std::string ComputeSchwaDroppedKey(const std::string &pkey) {
     return out;
 }
 
-static void AppendUniqueVariant(std::vector<std::string> &variants, std::string v) {
-    if (v.empty())
+struct PhoneticHyp {
+    std::string key;
+    double cost;
+};
+
+static void AddBeamHyp(std::vector<PhoneticHyp> &hyps, std::string k, double cost, size_t maxSize = 18) {
+    if (k.empty() || cost > 0.65)
         return;
-    for (const auto &existing : variants) {
-        if (existing == v)
+    for (auto &h : hyps) {
+        if (h.key == k) {
+            if (cost < h.cost)
+                h.cost = cost;
             return;
+        }
     }
-    variants.push_back(std::move(v));
+    if (hyps.size() < maxSize) {
+        hyps.push_back({std::move(k), cost});
+    }
 }
 
-static void BuildPhoneticKeyVariants(NSString *input,
-                                     std::vector<std::string> &outVariants,
-                                     std::string &outSchwaKey) {
-    outVariants.clear();
+// Multi-hypothesis phonetic beam generator implementing 6 principled L1/French rules:
+// R1: u <-> {y, U}  R2: j <-> {j, J}  R3: final VN$ denasalization
+// R4: coda C$ -> Cr/Cl  R5: nasal A<->I<->O  R6: hiatus <-> glide (wV <-> oV)
+static void BuildPhoneticKeyBeam(NSString *input,
+                                 std::vector<PhoneticHyp> &outHyps,
+                                 std::string &outSchwaKey) {
+    outHyps.clear();
     outSchwaKey.clear();
     NSString *pkObj = ComputeFrenchPhoneticKey(input);
     if (pkObj.length == 0)
         return;
 
     std::string pk(pkObj.UTF8String);
-    AppendUniqueVariant(outVariants, pk);
+    NSString *lower = [input lowercaseString];
     outSchwaKey = ComputeSchwaDroppedKey(pk);
 
-    // 1. Preserve final 'e' when learner writes '-e' for /e/ or /ɛ/ (e.g. "kle" -> "clé", "kwalite" -> "qualité")
-    NSString *lower = [input lowercaseString];
-    if ([lower hasSuffix:@"e"] && pk.back() != 'e' && pk.size() >= 2) {
-        AppendUniqueVariant(outVariants, pk + "e");
-    }
-
-    // 1b. Preserve pronounced final consonant in learner ear-spelling (e.g. "fam" -> "famme"/"femme",
-    // "fis" -> "fils", "set" -> "sept").
+    // Final pronounced consonant in short learner ear-spelling (e.g. "set" -> "sept")
+    bool insertedLiteralFinal = false;
     if (lower.length >= 3) {
         unichar lastCh = [lower characterAtIndex:lower.length - 1];
         if ((lastCh == 't' || lastCh == 'd' || lastCh == 's' || lastCh == 'p' || lastCh == 'x') &&
             pk.back() != static_cast<char>(lastCh)) {
             std::string withFinal = pk + static_cast<char>(lastCh);
             if (lower.length <= 5 && lastCh != 's') {
-                outVariants.insert(outVariants.begin(), std::move(withFinal));
+                AddBeamHyp(outHyps, std::move(withFinal), 0.0);
+                AddBeamHyp(outHyps, pk, 0.25);
+                insertedLiteralFinal = true;
             } else {
-                AppendUniqueVariant(outVariants, std::move(withFinal));
+                AddBeamHyp(outHyps, pk, 0.0);
+                AddBeamHyp(outHyps, std::move(withFinal), 0.15);
+                insertedLiteralFinal = true;
             }
         } else if (lastCh == 'm' && (pk.back() == 'A' || pk.back() == 'O' || pk.back() == 'I')) {
+            AddBeamHyp(outHyps, pk, 0.0);
             char vowelFallback = (pk.back() == 'A') ? 'a' : ((pk.back() == 'O') ? 'o' : 'i');
             std::string lit = pk;
             lit.back() = vowelFallback;
             lit.push_back('m');
-            AppendUniqueVariant(outVariants, std::move(lit));
+            AddBeamHyp(outHyps, std::move(lit), 0.15);
+            insertedLiteralFinal = true;
+        }
+    }
+    if (!insertedLiteralFinal) {
+        AddBeamHyp(outHyps, pk, 0.0);
+    }
+
+    // Final '-e' for /e/ or /ɛ/ (e.g. "kle" -> "clé")
+    if ([lower hasSuffix:@"e"] && pk.back() != 'e' && pk.size() >= 2) {
+        AddBeamHyp(outHyps, pk + "e", 0.10);
+    }
+
+    // R1: L1 Mandarin/English u (/y/ <-> /U/)
+    {
+        size_t baseCount = outHyps.size();
+        for (size_t i = 0; i < baseCount; i++) {
+            const std::string base = outHyps[i].key;
+            const double baseCost = outHyps[i].cost;
+            // All-y -> U substitution (handles multi-u words like "tujur" -> "tUjUr")
+            if (base.find('y') != std::string::npos) {
+                std::string allU = base;
+                int cnt = 0;
+                for (char &ch : allU) {
+                    if (ch == 'y') {
+                        ch = 'U';
+                        cnt++;
+                    }
+                }
+                AddBeamHyp(outHyps, std::move(allU), baseCost + 0.15 * cnt);
+                if (cnt > 1) {
+                    for (size_t p = 0; p < base.size(); p++) {
+                        if (base[p] == 'y') {
+                            std::string oneU = base;
+                            oneU[p] = 'U';
+                            AddBeamHyp(outHyps, std::move(oneU), baseCost + 0.15);
+                        }
+                    }
+                }
+            }
         }
     }
 
-    // 2. French /ɥi/ ("nui" -> "nwi", "lui" -> "lwi") matching IPA 'w'
-    if (pk.find("yi") != std::string::npos) {
-        size_t baseCount = outVariants.size();
-        for (size_t idx = 0; idx < baseCount; idx++) {
-            std::string v = outVariants[idx];
-            size_t p = v.find("yi");
+    // R2: j <-> J (word-initial #j very commonly stands for French /ʒ/ "J", e.g. "jurno" -> "JUrno", "tujur" -> "tUJUr")
+    {
+        size_t baseCount = outHyps.size();
+        for (size_t i = 0; i < baseCount; i++) {
+            const std::string base = outHyps[i].key;
+            const double baseCost = outHyps[i].cost;
+            for (size_t p = 0; p < base.size(); p++) {
+                if (base[p] == 'j') {
+                    std::string v = base;
+                    v[p] = 'J';
+                    double c = (p == 0) ? 0.05 : 0.18;
+                    AddBeamHyp(outHyps, std::move(v), baseCost + c);
+                }
+            }
+        }
+    }
+
+    // R3: Word-final VN$ denasalization when learner omits silent '-e' ("kuzin" -> "kyzin", "pisin" -> "pisin")
+    {
+        size_t baseCount = outHyps.size();
+        for (size_t i = 0; i < baseCount; i++) {
+            const std::string &base = outHyps[i].key;
+            const double baseCost = outHyps[i].cost;
+            if (base.size() >= 3) {
+                char last = base.back();
+                if (last == 'I') {
+                    AddBeamHyp(outHyps, base.substr(0, base.size() - 1) + "in", baseCost + 0.16);
+                } else if (last == 'O') {
+                    AddBeamHyp(outHyps, base.substr(0, base.size() - 1) + "on", baseCost + 0.18);
+                } else if (last == 'A') {
+                    AddBeamHyp(outHyps, base.substr(0, base.size() - 1) + "an", baseCost + 0.20);
+                }
+            }
+        }
+    }
+
+    // R4: Coda cluster reduction C$ -> Cr / Cl (e.g. "shamb" -> "SAbr", "kat" -> "katr", "posib" -> "posibl")
+    if (lower.length >= 4 && !pk.empty()) {
+        char last = pk.back();
+        if (last == 'p' || last == 'b' || last == 't' || last == 'd' ||
+            last == 'k' || last == 'g' || last == 'f' || last == 'v') {
+            AddBeamHyp(outHyps, pk + "r", 0.24);
+            AddBeamHyp(outHyps, pk + "l", 0.26);
+        }
+    }
+
+    // R5: Nasal vowel confusion A <-> I <-> O (e.g. "tren" -> "trI")
+    {
+        size_t baseCount = outHyps.size();
+        for (size_t i = 0; i < baseCount; i++) {
+            const std::string base = outHyps[i].key;
+            const double baseCost = outHyps[i].cost;
+            if (baseCost > 0.25)
+                continue;
+            for (size_t p = 0; p < base.size(); p++) {
+                char c = base[p];
+                if (c == 'A' || c == 'I' || c == 'O') {
+                    for (char alt : {'A', 'I', 'O'}) {
+                        if (alt != c) {
+                            std::string v = base;
+                            v[p] = alt;
+                            AddBeamHyp(outHyps, std::move(v), baseCost + 0.22);
+                        }
+                    }
+                    break; // expand first nasal only to keep beam compact
+                }
+            }
+        }
+    }
+
+    // R6: Hiatus <-> Glide ("nwe" -> "noe", "we" <-> "oe") & /ɥi/ ("yi" -> "wi") & "kw" -> "k"
+    {
+        size_t baseCount = outHyps.size();
+        for (size_t i = 0; i < baseCount; i++) {
+            const std::string base = outHyps[i].key;
+            const double baseCost = outHyps[i].cost;
+            size_t p = base.find("we");
             if (p != std::string::npos) {
+                std::string v = base;
+                v.replace(p, 2, "oe");
+                AddBeamHyp(outHyps, std::move(v), baseCost + 0.20);
+            }
+            p = base.find("Iw");
+            if (p != std::string::npos) {
+                std::string v = base;
+                v.replace(p, 2, "inw");
+                AddBeamHyp(outHyps, std::move(v), baseCost + 0.16);
+            }
+            p = base.find("yi");
+            if (p != std::string::npos) {
+                std::string v = base;
                 v.replace(p, 2, "wi");
-                AppendUniqueVariant(outVariants, std::move(v));
+                AddBeamHyp(outHyps, std::move(v), baseCost + 0.10);
+            }
+            if (base.find("kw") != std::string::npos) {
+                std::string v = base;
+                size_t kp = 0;
+                while ((kp = v.find("kw", kp)) != std::string::npos) {
+                    v.replace(kp, 2, "k");
+                    kp += 1;
+                }
+                AddBeamHyp(outHyps, std::move(v), baseCost + 0.10);
             }
         }
     }
 
-    // 3. Learner "kw" -> "k" (e.g. "kwalite" -> "qualité", "kwantite" -> "quantité")
-    if (pk.find("kw") != std::string::npos) {
-        size_t baseCount = outVariants.size();
-        for (size_t idx = 0; idx < baseCount; idx++) {
-            std::string v = outVariants[idx];
-            size_t p = 0;
-            while ((p = v.find("kw", p)) != std::string::npos) {
-                v.replace(p, 2, "k");
-                p += 1;
-            }
-            AppendUniqueVariant(outVariants, std::move(v));
-        }
-    }
-
-    // 4. Greek ch=/k/ (e.g. "teknik", "orkestr", "psikolog")
+    // Greek ch=/k/ & x (/ks/ <-> /gz/)
     if (pk.find('S') != std::string::npos) {
         std::string v = pk;
         for (char &ch : v) {
             if (ch == 'S')
                 ch = 'k';
         }
-        AppendUniqueVariant(outVariants, std::move(v));
+        AddBeamHyp(outHyps, std::move(v), 0.15);
+    }
+    size_t xpos = pk.find("ks");
+    if (xpos != std::string::npos) {
+        std::string v = pk;
+        v.replace(xpos, 2, "gz");
+        AddBeamHyp(outHyps, std::move(v), 0.15);
+    }
+    xpos = pk.find("gz");
+    if (xpos != std::string::npos) {
+        std::string v = pk;
+        v.replace(xpos, 2, "ks");
+        AddBeamHyp(outHyps, std::move(v), 0.15);
     }
 
-    // 5. x (/ks/ <-> /gz/)
-    size_t pos = pk.find("ks");
-    if (pos != std::string::npos) {
-        std::string v = pk;
-        v.replace(pos, 2, "gz");
-        AppendUniqueVariant(outVariants, std::move(v));
-    }
-    pos = pk.find("gz");
-    if (pos != std::string::npos) {
-        std::string v = pk;
-        v.replace(pos, 2, "ks");
-        AppendUniqueVariant(outVariants, std::move(v));
-    }
+    std::sort(outHyps.begin(), outHyps.end(), [](const PhoneticHyp &a, const PhoneticHyp &b) {
+        return a.cost < b.cost;
+    });
 }
 
 static double PhoneticSubCost(char a, char b) {
@@ -346,15 +497,20 @@ static double PhoneticSubCost(char a, char b) {
     if ((a == 's' && b == 'z') || (a == 'z' && b == 's'))
         return 0.15;
     if ((a == 'i' && b == 'j') || (a == 'j' && b == 'i') ||
-        (a == 'w' && (b == 'y' || b == 'U')) || (b == 'w' && (a == 'y' || a == 'U')))
+        (a == 'y' && b == 'U') || (a == 'U' && b == 'y') ||
+        (a == 'w' && (b == 'y' || b == 'U' || b == 'o')) || (b == 'w' && (a == 'y' || a == 'U' || a == 'o')))
         return 0.20;
-    if ((a == 'y' && b == 'U') || (a == 'U' && b == 'y') ||
+    if ((a == 'j' && b == 'J') || (a == 'J' && b == 'j') ||
         (a == 'e' && b == 'E') || (a == 'E' && b == 'e') ||
         (a == 'o' && b == 'O') || (a == 'O' && b == 'o') ||
         (a == 'a' && b == 'A') || (a == 'A' && b == 'a') ||
         (a == 'i' && b == 'I') || (a == 'I' && b == 'i') ||
+        (a == 'A' && b == 'I') || (a == 'I' && b == 'A') ||
         (a == 'N' && b == 'n') || (a == 'n' && b == 'N'))
         return 0.25;
+    if ((a == 'A' && b == 'O') || (a == 'O' && b == 'A') ||
+        (a == 'I' && b == 'O') || (a == 'O' && b == 'I'))
+        return 0.30;
     if ((a == 'k' && b == 'g') || (a == 'g' && b == 'k') ||
         (a == 'p' && b == 'b') || (a == 'b' && b == 'p') ||
         (a == 't' && b == 'd') || (a == 'd' && b == 't') ||
@@ -382,8 +538,20 @@ static double WeightedPhoneticDistance(const std::string &a, const std::string &
     if ((n > m ? n - m : m - n) > 3)
         return maxCost + 1.0;
 
-    std::vector<double> prev(m + 1, 0.0);
-    std::vector<double> curr(m + 1, 0.0);
+    constexpr size_t kStackCap = 48;
+    double stackPrev[kStackCap];
+    double stackCurr[kStackCap];
+    std::vector<double> heapPrev;
+    std::vector<double> heapCurr;
+    double *prev = stackPrev;
+    double *curr = stackCurr;
+    if (m + 1 > kStackCap) {
+        heapPrev.resize(m + 1);
+        heapCurr.resize(m + 1);
+        prev = heapPrev.data();
+        curr = heapCurr.data();
+    }
+    prev[0] = 0.0;
     for (size_t j = 1; j <= m; j++) {
         prev[j] = prev[j - 1] + PhoneticGapCost(b[j - 1]);
     }
@@ -401,7 +569,7 @@ static double WeightedPhoneticDistance(const std::string &a, const std::string &
         }
         if (rowMin > maxCost)
             return maxCost + 1.0;
-        prev.swap(curr);
+        std::swap(prev, curr);
     }
     return prev[m] <= maxCost ? prev[m] : (maxCost + 1.0);
 }
@@ -645,6 +813,57 @@ struct PlumeSpellingEntry {
 };
 
 using PlumePhoneticIndex = std::unordered_map<std::string, std::vector<uint32_t>>;
+using PlumeNGramMap = std::unordered_map<std::string, double>;
+using PlumePosTransMap = std::unordered_map<std::string, std::array<double, 8>>;
+
+static int PosBitToIndex(uint8_t bit) {
+    for (int i = 0; i < 8; i++) {
+        if (bit & (1u << i))
+            return i;
+    }
+    return -1;
+}
+
+static double ContextLMLogScore(const std::string &c2,
+                                const std::string &c1,
+                                const std::string &candNorm,
+                                uint8_t candPosMask,
+                                const PlumeNGramMap *bigrams,
+                                const PlumeNGramMap *trigrams,
+                                const PlumePosTransMap *posTrans) {
+    if (c1.empty() || candNorm.empty())
+        return 0.0;
+    double score = 0.0;
+    if (trigrams && !c2.empty()) {
+        std::string tkey = c2 + "\t" + c1 + "\t" + candNorm;
+        auto tit = trigrams->find(tkey);
+        if (tit != trigrams->end()) {
+            score += 2.2 + 0.6 * tit->second;
+        }
+    }
+    if (bigrams) {
+        std::string bkey = c1 + "\t" + candNorm;
+        auto bit = bigrams->find(bkey);
+        if (bit != bigrams->end()) {
+            score += 1.6 + 0.55 * bit->second;
+        }
+    }
+    if (posTrans && candPosMask != 0) {
+        auto pit = posTrans->find(c1);
+        if (pit != posTrans->end()) {
+            double bestPosLP = -9.0;
+            for (int i = 0; i < 8; i++) {
+                if (candPosMask & (1u << i)) {
+                    if (pit->second[i] > bestPosLP)
+                        bestPosLP = pit->second[i];
+                }
+            }
+            // Center around neutral -2.1 so likely POS gets boost and unlikely POS gets penalty
+            score += 0.55 * (bestPosLP + 2.1);
+        }
+    }
+    return score;
+}
 
 typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
     PlumeVerbSlotNone = 0,
@@ -664,6 +883,12 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
     NSCache<NSString *, NSDictionary *> *_spellingCache;
     std::shared_ptr<const std::vector<PlumeSpellingEntry>> _spellingLexicon;
     std::shared_ptr<const PlumePhoneticIndex> _phoneticIndex;
+    std::shared_ptr<const std::vector<PlumeSpellingEntry>> _aliasLexicon;
+    std::shared_ptr<const PlumeNGramMap> _bigramLogProb;
+    std::shared_ptr<const PlumeNGramMap> _trigramLogProb;
+    std::shared_ptr<const PlumePosTransMap> _posTransLogProb;
+    std::shared_ptr<const std::unordered_map<std::string, uint8_t>> _posMap;
+    std::shared_ptr<const std::array<std::vector<uint32_t>, 32>> _phoneticLengthBuckets;
 }
 
 + (instancetype)sharedEngine {
@@ -772,6 +997,7 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         lexicon->reserve(96000);
         auto phoneticIdx = std::make_shared<PlumePhoneticIndex>();
         phoneticIdx->reserve(70000);
+        auto lenBuckets = std::make_shared<std::array<std::vector<uint32_t>, 32>>();
 
         FMResultSet *lexRes = [db executeQuery:@"SELECT normalized, word, frequency, phonetic_key FROM french_words "
                                                @"WHERE frequency > 0 ORDER BY frequency DESC"];
@@ -799,11 +1025,15 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
                 if (entry.schwaKey.size() >= 3 && entry.schwaKey != entry.phoneticKey) {
                     (*phoneticIdx)[entry.schwaKey].push_back(idx);
                 }
+                if (entry.frequency >= 300000 && entry.phoneticKey.size() < 32) {
+                    (*lenBuckets)[entry.phoneticKey.size()].push_back(idx);
+                }
             }
             lexicon->push_back(std::move(entry));
         }
         [lexRes close];
 
+        auto aliasLex = std::make_shared<std::vector<PlumeSpellingEntry>>();
         if ([db tableExists:@"french_phonetic_aliases"]) {
             FMResultSet *aliasRes = [db executeQuery:@"SELECT phonetic_key, normalized, word, frequency FROM french_phonetic_aliases"];
             while ([aliasRes next]) {
@@ -823,10 +1053,70 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
                 entry.isAlias = true;
                 uint32_t idx = static_cast<uint32_t>(lexicon->size());
                 (*phoneticIdx)[entry.phoneticKey].push_back(idx);
-                lexicon->push_back(std::move(entry));
+                lexicon->push_back(entry);
+                aliasLex->push_back(std::move(entry));
             }
             [aliasRes close];
         }
+
+        auto bigramMap = std::make_shared<PlumeNGramMap>();
+        bigramMap->reserve(20000);
+        FMResultSet *bgRes = [db executeQuery:@"SELECT context, next_word_normalized, frequency FROM french_ngrams"];
+        while ([bgRes next]) {
+            NSString *ctx = [bgRes stringForColumn:@"context"];
+            NSString *nxt = [bgRes stringForColumn:@"next_word_normalized"];
+            long long freq = [bgRes longLongIntForColumn:@"frequency"];
+            if (ctx.length > 0 && nxt.length > 0 && freq > 0) {
+                std::string k = std::string(ctx.UTF8String) + "\t" + std::string(nxt.UTF8String);
+                double lp = log10(static_cast<double>(freq));
+                auto it = bigramMap->find(k);
+                if (it == bigramMap->end() || lp > it->second) {
+                    (*bigramMap)[std::move(k)] = lp;
+                }
+            }
+        }
+        [bgRes close];
+
+        auto trigramMap = std::make_shared<PlumeNGramMap>();
+        if ([db tableExists:@"french_trigrams"]) {
+            trigramMap->reserve(16000);
+            FMResultSet *tgRes = [db executeQuery:@"SELECT ctx1, ctx2, next_word_normalized, frequency FROM french_trigrams"];
+            while ([tgRes next]) {
+                NSString *c1 = [tgRes stringForColumn:@"ctx1"];
+                NSString *c2 = [tgRes stringForColumn:@"ctx2"];
+                NSString *nxt = [tgRes stringForColumn:@"next_word_normalized"];
+                long long freq = [tgRes longLongIntForColumn:@"frequency"];
+                if (c1.length > 0 && c2.length > 0 && nxt.length > 0 && freq > 0) {
+                    std::string k = std::string(c1.UTF8String) + "\t" + std::string(c2.UTF8String) + "\t" + std::string(nxt.UTF8String);
+                    (*trigramMap)[std::move(k)] = log10(static_cast<double>(freq));
+                }
+            }
+            [tgRes close];
+        }
+
+        auto posTransMap = std::make_shared<PlumePosTransMap>();
+        if ([db tableExists:@"french_pos_transitions"]) {
+            posTransMap->reserve(1200);
+            FMResultSet *ptRes = [db executeQuery:@"SELECT prev_word, pos_bit, log_prob FROM french_pos_transitions"];
+            while ([ptRes next]) {
+                NSString *pw = [ptRes stringForColumn:@"prev_word"];
+                int bit = [ptRes intForColumn:@"pos_bit"];
+                double lp = [ptRes doubleForColumn:@"log_prob"];
+                int idx = PosBitToIndex(static_cast<uint8_t>(bit));
+                if (pw.length > 0 && idx >= 0 && idx < 8) {
+                    std::string key(pw.UTF8String);
+                    auto it = posTransMap->find(key);
+                    if (it == posTransMap->end()) {
+                        std::array<double, 8> arr;
+                        arr.fill(-8.0);
+                        it = posTransMap->emplace(std::move(key), arr).first;
+                    }
+                    it->second[idx] = lp;
+                }
+            }
+            [ptRes close];
+        }
+        auto sharedPosMap = std::make_shared<std::unordered_map<std::string, uint8_t>>(std::move(posMap));
 
         FMDatabaseQueue *oldQueue = nil;
         @synchronized(self) {
@@ -837,6 +1127,12 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
             _nounGenderCache = [genderCache copy];
             _spellingLexicon = std::move(lexicon);
             _phoneticIndex = std::move(phoneticIdx);
+            _aliasLexicon = std::move(aliasLex);
+            _bigramLogProb = std::move(bigramMap);
+            _trigramLogProb = std::move(trigramMap);
+            _posTransLogProb = std::move(posTransMap);
+            _posMap = std::move(sharedPosMap);
+            _phoneticLengthBuckets = std::move(lenBuckets);
             if (!_spellingCache) {
                 _spellingCache = [[NSCache alloc] init];
                 _spellingCache.countLimit = 256;
@@ -1704,24 +2000,28 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
     if (normalized.length < minInputLen)
         return @[];
 
-    // Extract context signals for homophone / gender / verb disambiguation
+    // Extract context signals for homophone / gender / verb / LM disambiguation
     NSString *lastCtxWord = @"";
+    NSString *prevCtxWord = @"";
     if (context.length > 0) {
         NSArray<NSString *> *ctxParts = [[self normalizeFrenchText:context]
             componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        for (NSInteger ci = (NSInteger)ctxParts.count - 1; ci >= 0; ci--) {
-            if (ctxParts[ci].length > 0) {
-                lastCtxWord = ctxParts[ci];
-                break;
-            }
+        NSMutableArray<NSString *> *nonEmpty = [NSMutableArray array];
+        for (NSString *p in ctxParts) {
+            if (p.length > 0)
+                [nonEmpty addObject:p];
         }
+        if (nonEmpty.count >= 1)
+            lastCtxWord = nonEmpty.lastObject;
+        if (nonEmpty.count >= 2)
+            prevCtxWord = nonEmpty[nonEmpty.count - 2];
     }
     NSString *ctxSubject = (context.length > 0) ? [self subjectForContext:context] : @"";
 
-    NSString *cacheKey = [NSString stringWithFormat:@"%d|%d|%ld|%d|%@|%@|%@",
+    NSString *cacheKey = [NSString stringWithFormat:@"%d|%d|%ld|%d|%@|%@|%@|%@",
                           learnerMode, exactPhoneticOnly, (long)max,
                           [input isEqualToString:[input lowercaseString]],
-                          normalized, lastCtxWord, ctxSubject];
+                          normalized, prevCtxWord, lastCtxWord, ctxSubject];
     NSDictionary *cachedEntry = [_spellingCache objectForKey:cacheKey];
     if (cachedEntry) {
         if (isHighConfidenceOut)
@@ -1742,19 +2042,31 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
     NSDictionary<NSString *, NSDictionary *> *genderCache = nil;
     std::shared_ptr<const std::vector<PlumeSpellingEntry>> lexicon;
     std::shared_ptr<const PlumePhoneticIndex> phoneticIdx;
+    std::shared_ptr<const std::vector<PlumeSpellingEntry>> aliasLex;
+    std::shared_ptr<const PlumeNGramMap> bigramMap;
+    std::shared_ptr<const PlumeNGramMap> trigramMap;
+    std::shared_ptr<const PlumePosTransMap> posTransMap;
+    std::shared_ptr<const std::array<std::vector<uint32_t>, 32>> lenBuckets;
     @synchronized(self) {
         dbQueue = _frenchDbQueue;
         genderCache = _nounGenderCache;
         lexicon = _spellingLexicon;
         phoneticIdx = _phoneticIndex;
+        aliasLex = _aliasLexicon;
+        bigramMap = _bigramLogProb;
+        trigramMap = _trigramLogProb;
+        posTransMap = _posTransLogProb;
+        lenBuckets = _phoneticLengthBuckets;
     }
 
-    // Build phonetic key variants for ear-spelled input
-    std::vector<std::string> pkeyVariants;
+    // Build multi-hypothesis phonetic beam for ear-spelled input
+    std::vector<PhoneticHyp> pkeyBeam;
     std::string inputSchwaKey;
     if (learnerMode) {
-        BuildPhoneticKeyVariants(input, pkeyVariants, inputSchwaKey);
+        BuildPhoneticKeyBeam(input, pkeyBeam, inputSchwaKey);
     }
+    std::string c1Utf8 = lastCtxWord.length > 0 ? std::string(lastCtxWord.UTF8String) : std::string();
+    std::string c2Utf8 = prevCtxWord.length > 0 ? std::string(prevCtxWord.UTF8String) : std::string();
 
     // Precompute context expectations
     static NSSet *mascDeterminers;
@@ -1797,7 +2109,7 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         const NSUInteger minLen = static_cast<NSUInteger>(MAX(1, length - 2));
         const NSUInteger maxLen = static_cast<NSUInteger>(length + 2);
         const char16_t initChar = inputUtf16[0];
-        const std::string &primaryKey = pkeyVariants.empty() ? std::string() : pkeyVariants[0];
+        const std::string &primaryKey = pkeyBeam.empty() ? std::string() : pkeyBeam[0].key;
 
         auto scoreAndAddEntry = [&](const PlumeSpellingEntry &entry, double pDist, BOOL isPhoneticMatch, NSUInteger orthoDist, BOOL isPhraseCandidate) {
             NSString *candidateNormalized = [[NSString alloc] initWithCharacters:reinterpret_cast<const unichar *>(entry.norm.data()) length:entry.norm.size()];
@@ -1813,7 +2125,11 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
             if (orthoDist <= maximumDistance) {
                 score += (orthoDist == 1) ? 8.0 : 4.0;
             }
-            // POS + Gender + Context disambiguation
+            // Statistical Context LM (3-gram + 2-gram + empirical POS transitions)
+            score += ContextLMLogScore(c2Utf8, c1Utf8, entry.normUtf8, entry.posMask,
+                                       bigramMap.get(), trigramMap.get(), posTransMap.get());
+
+            // Gender + curated context constraints
             uint8_t pm = entry.posMask;
             if (expectsMasc || expectsFem) {
                 NSDictionary *gInfo = genderCache[candidateNormalized];
@@ -1837,19 +2153,19 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
                 }
             }
             if (expectsVerb && (pm & PLUME_POS_VERB)) {
-                score += 2.2;
+                score += 1.6;
             }
             if (expectsAdj && (pm & PLUME_POS_ADJ)) {
-                score += 2.2;
+                score += 1.6;
             }
             if (expectsPrep && (pm & PLUME_POS_ADP)) {
-                score += 2.4;
+                score += 1.8;
             }
             if (expectsNumber && ((pm & PLUME_POS_NUM) || [candidateNormalized isEqualToString:@"cent"] || [candidateNormalized isEqualToString:@"cents"])) {
-                score += 2.6;
+                score += 2.4;
             }
             if (ngramSet && [ngramSet containsObject:candidateNormalized]) {
-                score += 2.8;
+                score += 1.8;
             }
 
             NSInteger effectiveDist = isPhoneticMatch ? (pDist <= 0.35 ? 1 : 2) : (NSInteger)orthoDist;
@@ -1865,12 +2181,13 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
             }];
         };
 
-        // Fast O(1) phonetic index lookup for exact phonetic variants & schwa-dropped keys
+        // Fast O(1) phonetic index lookup across multi-hypothesis beam & schwa-dropped keys
         std::unordered_set<uint32_t> indexedMatchedIds;
-        if (learnerMode && phoneticIdx && !pkeyVariants.empty()) {
+        int strongBeamHits = 0;
+        if (learnerMode && phoneticIdx && !pkeyBeam.empty()) {
             long long minExactFreq = exactPhoneticOnly ? 1000000LL : 100000LL;
-            for (const auto &vk : pkeyVariants) {
-                auto it = phoneticIdx->find(vk);
+            for (const auto &hyp : pkeyBeam) {
+                auto it = phoneticIdx->find(hyp.key);
                 if (it == phoneticIdx->end())
                     continue;
                 for (uint32_t idx : it->second) {
@@ -1881,7 +2198,11 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
                         continue;
                     if (!indexedMatchedIds.insert(idx).second)
                         continue;
-                    double pDist = (entry.phoneticKey == pkeyVariants[0]) ? 0.0 : ((entry.phoneticKey == vk) ? 0.35 : 0.40);
+                    if (exactPhoneticOnly && entry.phoneticKey != hyp.key)
+                        continue;
+                    double pDist = (entry.phoneticKey == hyp.key) ? hyp.cost : (hyp.cost + 0.12);
+                    if (pDist <= 0.35 && entry.frequency >= 2000000LL)
+                        strongBeamHits++;
                     NSUInteger orthoDist = (!exactPhoneticOnly && !entry.isAlias && length >= 3 && entry.norm.size() >= minLen && entry.norm.size() <= maxLen)
                         ? BoundedDamerauLevenshteinUTF16(
                               reinterpret_cast<const unichar *>(inputUtf16.data()), inputUtf16.size(),
@@ -1906,55 +2227,79 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
                     }
                 }
             }
+            // Fuzzy phonetic check over spoken phrase aliases (e.g. "afet" -> "en fait", "kamem" -> "quand même")
+            if (!exactPhoneticOnly && aliasLex && !aliasLex->empty() && !primaryKey.empty()) {
+                for (const auto &alias : *aliasLex) {
+                    double bestWd = 99.0;
+                    for (size_t hi = 0; hi < std::min<size_t>(3, pkeyBeam.size()); hi++) {
+                        double wd = pkeyBeam[hi].cost + WeightedPhoneticDistance(pkeyBeam[hi].key, alias.phoneticKey, 0.55);
+                        if (wd < bestWd)
+                            bestWd = wd;
+                    }
+                    if (bestWd <= 0.55) {
+                        scoreAndAddEntry(alias, bestWd, YES, maximumDistance + 1, YES);
+                    }
+                }
+            }
         }
 
         if (!exactPhoneticOnly) {
-            NSUInteger globalScanned = 0;
-            NSUInteger initialScanned = 0;
-            const BOOL allowFuzzyPhonetic = (normalized.length >= 4 && !pkeyVariants.empty());
-            const double maxPhoneticCost = (pkeyVariants.empty() || pkeyVariants[0].size() <= 4) ? 0.60 : 1.05;
-
-            for (uint32_t idx = 0; idx < lexicon->size(); idx++) {
-                if (indexedMatchedIds.count(idx))
-                    continue;
-                const auto &entry = (*lexicon)[idx];
-                if (entry.isAlias)
-                    continue;
-                const NSUInteger elen = entry.norm.size();
-
-                double pDist = 99.0;
-                BOOL isPhoneticMatch = NO;
-                if (learnerMode && allowFuzzyPhonetic && !entry.phoneticKey.empty() && entry.frequency >= 500000) {
-                    size_t klen = entry.phoneticKey.size();
-                    size_t plen = primaryKey.size();
-                    if ((klen > plen ? klen - plen : plen - klen) <= 2) {
+            const BOOL allowFuzzyPhonetic = (learnerMode && normalized.length >= 4 && !pkeyBeam.empty() && strongBeamHits < 2 && lenBuckets != nullptr);
+            const double maxPhoneticCost = (pkeyBeam.empty() || pkeyBeam[0].key.size() <= 4) ? 0.60 : 1.05;
+            if (allowFuzzyPhonetic) {
+                size_t plen = primaryKey.size();
+                size_t minBLen = (plen > 2) ? (plen - 2) : 1;
+                size_t maxBLen = std::min<size_t>(31, plen + 2);
+                for (size_t bl = minBLen; bl <= maxBLen; bl++) {
+                    for (uint32_t idx : (*lenBuckets)[bl]) {
+                        if (indexedMatchedIds.count(idx))
+                            continue;
+                        const auto &entry = (*lexicon)[idx];
                         double wd = WeightedPhoneticDistance(primaryKey, entry.phoneticKey, maxPhoneticCost);
                         if (wd <= maxPhoneticCost) {
-                            pDist = wd;
-                            isPhoneticMatch = YES;
+                            indexedMatchedIds.insert(idx);
+                            NSUInteger orthoDist = (length >= 3 && entry.norm.size() >= minLen && entry.norm.size() <= maxLen)
+                                ? BoundedDamerauLevenshteinUTF16(
+                                      reinterpret_cast<const unichar *>(inputUtf16.data()), inputUtf16.size(),
+                                      reinterpret_cast<const unichar *>(entry.norm.data()), entry.norm.size(),
+                                      maximumDistance)
+                                : (maximumDistance + 1);
+                            scoreAndAddEntry(entry, wd, YES, orthoDist, NO);
                         }
                     }
                 }
+            }
 
-                NSUInteger orthoDist = maximumDistance + 1;
-                if (length >= 3 && elen >= minLen && elen <= maxLen) {
-                    const BOOL inGlobal = (globalScanned < 1500);
-                    const BOOL inInitial = (initialScanned < 1800 && entry.norm[0] == initChar);
-                    if (inGlobal || inInitial) {
-                        if (inGlobal)
-                            globalScanned++;
-                        if (inInitial)
-                            initialScanned++;
-                        orthoDist = BoundedDamerauLevenshteinUTF16(
-                            reinterpret_cast<const unichar *>(inputUtf16.data()), inputUtf16.size(),
-                            reinterpret_cast<const unichar *>(entry.norm.data()), elen,
-                            maximumDistance);
+            if (length >= 3) {
+                NSUInteger globalScanned = 0;
+                NSUInteger initialScanned = 0;
+                for (uint32_t idx = 0; idx < lexicon->size(); idx++) {
+                    if (globalScanned >= 800 && initialScanned >= 1000)
+                        break;
+                    if (indexedMatchedIds.count(idx))
+                        continue;
+                    const auto &entry = (*lexicon)[idx];
+                    if (entry.isAlias)
+                        continue;
+                    const NSUInteger elen = entry.norm.size();
+                    if (elen < minLen || elen > maxLen)
+                        continue;
+                    const BOOL inGlobal = (globalScanned < 800);
+                    const BOOL inInitial = (initialScanned < 1000 && entry.norm[0] == initChar);
+                    if (!inGlobal && !inInitial)
+                        continue;
+                    if (inGlobal)
+                        globalScanned++;
+                    if (inInitial)
+                        initialScanned++;
+                    NSUInteger orthoDist = BoundedDamerauLevenshteinUTF16(
+                        reinterpret_cast<const unichar *>(inputUtf16.data()), inputUtf16.size(),
+                        reinterpret_cast<const unichar *>(entry.norm.data()), elen,
+                        maximumDistance);
+                    if (orthoDist <= maximumDistance) {
+                        scoreAndAddEntry(entry, 99.0, NO, orthoDist, NO);
                     }
                 }
-
-                if (!isPhoneticMatch && orthoDist > maximumDistance)
-                    continue;
-                scoreAndAddEntry(entry, pDist, isPhoneticMatch, orthoDist, NO);
             }
         }
 
@@ -1966,8 +2311,8 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
                 break;
             }
         }
-        if (learnerMode && !exactPhoneticOnly && !hasStrongSingleHit && normalized.length >= 5 && phoneticIdx && !pkeyVariants.empty()) {
-            const std::string &pk = pkeyVariants[0];
+        if (learnerMode && !exactPhoneticOnly && !hasStrongSingleHit && normalized.length >= 5 && phoneticIdx && !pkeyBeam.empty()) {
+            const std::string &pk = pkeyBeam[0].key;
             if (pk.size() >= 4 && pk.size() <= 18) {
                 auto topWordsForSeg = [&](const std::string &seg, long long minFreq, size_t limit) -> std::vector<uint32_t> {
                     std::vector<uint32_t> res;
@@ -2030,7 +2375,7 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
                             phraseHits.push_back({joined, pScore});
                         }
                     }
-                    if (pk.size() >= 6 && s2.size() >= 3) {
+                    if (pk.size() >= 6 && pk.size() <= 14 && s2.size() >= 3) {
                         for (size_t j = i + 1; j < pk.size(); j++) {
                             std::string s2a = pk.substr(i, j - i);
                             std::string s3 = pk.substr(j);
@@ -2522,8 +2867,7 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
     BOOL englishExactNeedsContext = hasPositiveFrequencyExactMatch && exactMatches.count > 0 &&
                                     !topExactHasLigature &&
                                     [topExact isEqualToString:originalInput] &&
-                                    IsEnglishSpellCheckedWord(originalInput) && !hasPositiveFrenchContext &&
-                                    originalInput.length <= 5;
+                                    IsEnglishSpellCheckedWord(originalInput) && !hasPositiveFrenchContext;
     if (englishExactNeedsContext) {
         suppressAutoExactForCodeCollision = YES;
     }
@@ -2551,30 +2895,34 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         }
     }
 
+    BOOL englishNonExactSafety = !hasPositiveFrequencyExactMatch && !elided && !userTypedExplicitAccent &&
+                                 IsValidEnglishWord(originalInput) && !hasPositiveFrenchContext;
+    if (englishNonExactSafety) {
+        suppressAutoExactForCodeCollision = YES;
+    }
+
     if (!hasPositiveFrequencyExactMatch) {
         if (prefixMatches.count >= 3) {
-            if (learnerMode && !userTypedExplicitAccent) {
+            if (learnerMode && !userTypedExplicitAccent && !englishNonExactSafety) {
                 phoneticPrefixRescues = [self getFrenchSpellingCorrections:originalInput
                                                                  context:context
                                                               maxResults:4
                                                         isHighConfidence:NULL
                                                        exactPhoneticOnly:YES];
             }
-        } else {
+        } else if (!englishNonExactSafety) {
             corrections = [self getFrenchSpellingCorrections:originalInput
                                                      context:context
                                                   maxResults:8
                                             isHighConfidence:&highConfidenceCorrection
                                            exactPhoneticOnly:NO];
         }
-    } else if (learnerMode && !userTypedExplicitAccent && !isEnglishHomograph &&
+    } else if (learnerMode && !userTypedExplicitAccent && !isEnglishHomograph && !englishExactNeedsContext &&
                grammarPromotedForms.count == 0 &&
                (exactGenderMismatch ||
-                (exactContextPredictions.count == 0 &&
-                 (topExactMatchFrequency < 40000000LL || englishExactNeedsContext ||
-                  (context.length > 0 && topExactMatchFrequency < 150000000LL))))) {
-        // Check O(1) phonetic homophones to prevent rare exact-match traps ("tan"->"temps", "fis"->"fils",
-        // "nui"->"nuit", "ver"->"verre"/"vers", "cour"->"cours", "mer"->"mère", "doit"->"doigt").
+                (context.length > 0) ||
+                topExactMatchFrequency < 40000000LL)) {
+        // Joint Phonetic + Statistical LM homophone disambiguation & posterior-margin gating
         NSArray *homophones = [self getFrenchSpellingCorrections:originalInput
                                                          context:context
                                                       maxResults:5
@@ -2584,9 +2932,30 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
             NSString *topExactLower = [[self normalizeFrenchText:exactMatches.firstObject] lowercaseString];
             NSString *topHomo = homophones.firstObject;
             NSString *topHomoNorm = [[self normalizeFrenchText:topHomo] lowercaseString];
+
+            // Compute LM score for exactMatches.firstObject vs topHomo
+            std::shared_ptr<const PlumeNGramMap> bgMap;
+            std::shared_ptr<const PlumeNGramMap> tgMap;
+            std::shared_ptr<const PlumePosTransMap> ptMap;
+            std::shared_ptr<const std::unordered_map<std::string, uint8_t>> pMap;
+            @synchronized(self) {
+                bgMap = _bigramLogProb;
+                tgMap = _trigramLogProb;
+                ptMap = _posTransLogProb;
+                pMap = _posMap;
+            }
+            auto getPosMask = [&](const std::string &n) -> uint8_t {
+                if (!pMap)
+                    return 0;
+                auto it = pMap->find(n);
+                return (it != pMap->end()) ? it->second : 0;
+            };
+            std::string c1Str = lastCtxWord.length > 0 ? std::string(lastCtxWord.UTF8String) : std::string();
+            std::string c2Str = prevCtxWord.length > 0 ? std::string(prevCtxWord.UTF8String) : std::string();
+            std::string exactUtf8(topExactLower.UTF8String);
+            std::string homoUtf8(topHomoNorm.UTF8String);
+
             if (![topHomoNorm isEqualToString:topExactLower]) {
-                // Do not treat mere gender/plural inflections ("ami"/"amie", "homme"/"hommes") as
-                // competing homophones that suppress auto-commit for common words.
                 BOOL isSameWordInflection = (topExactMatchFrequency >= 20000000LL) &&
                                             ([topHomoNorm isEqualToString:[topExactLower stringByAppendingString:@"s"]] ||
                                              [topExactLower isEqualToString:[topHomoNorm stringByAppendingString:@"s"]] ||
@@ -2600,14 +2969,24 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
                             topHomoFreq = [r longLongIntForColumn:@"frequency"];
                         [r close];
                     }];
+                    double exactLM = ContextLMLogScore(c2Str, c1Str, exactUtf8, getPosMask(exactUtf8), bgMap.get(), tgMap.get(), ptMap.get());
+                    double homoLM = ContextLMLogScore(c2Str, c1Str, homoUtf8, getPosMask(homoUtf8), bgMap.get(), tgMap.get(), ptMap.get());
+                    double exactJoint = log10(std::max(1.0, (double)topExactMatchFrequency)) + exactLM;
+                    double homoJoint = log10(std::max(1.0, (double)topHomoFreq)) + homoLM;
+
+                    BOOL lmClearlyFavorsHomo = (context.length > 0 && (homoLM - exactLM >= 0.75) && (homoJoint > exactJoint + 0.25));
                     BOOL homoMuchMoreFrequent = (topHomoFreq >= topExactMatchFrequency * 4) ||
                                                 (topExactMatchFrequency < 15000000LL && topHomoFreq >= topExactMatchFrequency * 1.5);
-                    BOOL ctxFavorsHomo = (context.length > 0 && topHomoFreq >= topExactMatchFrequency * 1.5);
-                    if (exactGenderMismatch || homoMuchMoreFrequent || ctxFavorsHomo) {
+                    if (exactGenderMismatch || lmClearlyFavorsHomo || homoMuchMoreFrequent) {
+                        exactHomophoneRescues = homophones;
+                        if (!((homoJoint - exactJoint) >= 1.35 || exactGenderMismatch)) {
+                            suppressAutoExactForHomophone = YES;
+                        }
+                    } else if (topHomoFreq >= 10000000LL && std::abs(homoJoint - exactJoint) < 0.90 &&
+                               topHomoFreq * 12 >= topExactMatchFrequency) {
+                        // Inherent ambiguity (e.g. bare "tan", "un ver"): keep safe Space, show homophones
                         exactHomophoneRescues = homophones;
                         suppressAutoExactForHomophone = YES;
-                    } else if (englishExactNeedsContext && topHomoFreq >= topExactMatchFrequency) {
-                        exactHomophoneRescues = homophones;
                     }
                 }
             } else if (homophones.count > 1 && topExactMatchFrequency < 25000000LL) {

@@ -131,7 +131,6 @@ def french_phonetic_key_v2(text: str) -> str:
         .replace("gi", "Ji")
         .replace("gy", "Ji")
         .replace("x", "ks")
-        .replace("z", "s")
     )
 
     # 4. Yod (ill / y)
@@ -210,10 +209,13 @@ COLLOQUIAL_PHRASE_ENTRIES = [
     ("je suis", "Swi", 15000000),
     ("je suis", "jEswi", 15000000),
     ("il y a", "ja", 18000000),
+    ("il y a", "ija", 18000000),
+    ("il y a", "ilia", 18000000),
     ("je ne sais pas", "jesepa", 10000000),
     ("je ne sais pas", "jEsepa", 10000000),
     ("qu’est-ce que", "keske", 10000000),
     ("comment ça va", "komAsava", 8000000),
+    ("comment ça", "komAsa", 10000000),
     ("s’il vous plaît", "silvUple", 10000000),
     ("tout à l’heure", "tUtalEr", 8000000),
     ("peut-être", "pEtetr", 12000000),
@@ -224,10 +226,21 @@ COLLOQUIAL_PHRASE_ENTRIES = [
     ("bien sûr", "bjIsyr", 12000000),
     ("en fait", "Afet", 12000000),
     ("du tout", "dytU", 10000000),
+    ("pas du tout", "padytU", 10000000),
     ("quand même", "kAmem", 10000000),
     ("pas de problème", "padproblEm", 8000000),
     ("pas de problème", "padeproblem", 8000000),
     ("d’abord", "dabor", 10000000),
+    ("il faut", "ilfo", 15000000),
+    ("c’est tout", "setU", 12000000),
+    ("c’est bon", "sebO", 12000000),
+    ("ça va", "sava", 15000000),
+    ("tout le monde", "tUlemOd", 12000000),
+    ("merci beaucoup", "mersibokU", 12000000),
+    ("je vais", "jeve", 15000000),
+    ("je veux", "jevE", 15000000),
+    ("je peux", "jepE", 15000000),
+    ("on va", "Ova", 12000000),
 ]
 
 

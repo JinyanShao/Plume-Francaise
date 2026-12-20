@@ -150,6 +150,7 @@ int main(int argc, const char *argv[]) {
         RunEval(engine, [root stringByAppendingPathComponent:@"Tests/benchmarks/ear_spelling_200.tsv"], @"Main 233 Benchmark", NO);
         RunEval(engine, [root stringByAppendingPathComponent:@"Tests/benchmarks/blind_test.tsv"], @"Independent Blind Test", NO);
         RunEval(engine, [root stringByAppendingPathComponent:@"Tests/benchmarks/unseen_heldout.tsv"], @"Unseen Held-Out 100", NO);
+        RunEval(engine, [root stringByAppendingPathComponent:@"Tests/benchmarks/unseen_v2_final.tsv"], @"Unseen V2 Final 70", NO);
         RunEval(engine, [root stringByAppendingPathComponent:@"Tests/benchmarks/normal_french_interference.tsv"], @"Normal & Tech Interference", YES);
 
         [[NSFileManager defaultManager] removeItemAtPath:subDbPath error:nil];
