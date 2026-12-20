@@ -57,6 +57,7 @@ typedef NS_ENUM(NSInteger, PlumeInputScene) {
 - (void)addSuppressionForInput:(NSString *)rawInput target:(NSString *)target;
 - (void)removeSuppressionForInput:(NSString *)rawInput;
 - (BOOL)isInputSuppressed:(NSString *)rawInput;
+- (BOOL)isInput:(NSString *)rawInput suppressedForTarget:(NSString *)target;
 - (BOOL)recordAutoCorrectionRevertForInput:(NSString *)rawInput committedTarget:(NSString *)target;
 
 - (NSDictionary<NSString *, NSString *> *)userProfile;
@@ -67,6 +68,8 @@ typedef NS_ENUM(NSInteger, PlumeInputScene) {
 - (void)recordCorrectionEventForRawInput:(NSString *)rawInput
                            correctedWord:(NSString *)correctedWord
                                errorType:(NSString *)errorType;
+- (void)removeCorrectionEventForRawInput:(NSString *)rawInput
+                           correctedWord:(NSString *)correctedWord;
 - (NSArray<NSDictionary *> *)errorLedgerEntriesWithLimit:(NSInteger)limit;
 - (void)clearErrorLedger;
 - (NSString *)exportErrorLedgerCSV;

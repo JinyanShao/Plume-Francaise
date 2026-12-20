@@ -30,6 +30,8 @@
         <li data-i18n-html="usageSpace"><strong>Espace</strong> — complète automatiquement les accents, élisions et accords reconnus (sans déformer les mots inconnus ou anglais), ou valide le candidat choisi.</li>
         <li data-i18n-html="usageReturn"><strong>Retour</strong> — insère le texte exactement tel qu'il a été tapé et laisse la touche Retour agir normalement (sauf si vous avez sélectionné un candidat aux flèches ou une recherche <code>?mot</code>).</li>
         <li data-i18n-html="usageArrows"><strong>&uarr; / &darr;</strong> et <strong>1&ndash;9</strong> — parcourir les candidats aux flèches puis valider au clavier.</li>
+        <li data-i18n-html="usageTab"><strong>Tab</strong> — accepter une suggestion grammaticale (<code>Tab ⇥ ...</code>) lorsqu'elle apparaît.</li>
+        <li data-i18n-html="usageUndo"><strong>Retour arrière (⌫)</strong> — annule la dernière correction automatique en une touche (protège le mot après 2 annulations).</li>
         <li data-i18n-html="usageEsc"><strong>Échap</strong> — annuler uniquement la composition en cours.</li>
         <li data-i18n-html="usagePunct">Taper <code>;</code>, <code>:</code>, <code>!</code> ou <code>?</code> après un mot français applique automatiquement l'espacement typographique français (sans couper les URL ni le code).</li>
         <li data-i18n-html="usageLookup"><strong>Recherche hors-ligne <code>?mot</code></strong> — tapez <code>?deadline</code>, <code>?yuyue</code> ou <code>?预约</code> pour trouver l'expression française correspondante 100&nbsp;% localement, sans réseau.</li>
@@ -101,12 +103,12 @@
         <button type="submit" data-i18n="subAddBtn">Ajouter</button>
       </form>
 
-      <table>
+      <table id="substitutionsTable" aria-label="Substitutions personnelles">
         <thead>
           <tr>
-            <th data-i18n="subKeyCol">Entrée</th>
-            <th data-i18n="subValueCol">Suggestion</th>
-            <th><span class="sr-only">Actions</span></th>
+            <th scope="col" data-i18n="subKeyCol">Entrée</th>
+            <th scope="col" data-i18n="subValueCol">Suggestion</th>
+            <th scope="col"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody id="substitutions"></tbody>
@@ -120,34 +122,34 @@
         <p data-i18n="learningIntro">Plume Française retient uniquement les candidats que vous sélectionnez explicitement (aux flèches ou avec 1–9) au moins deux fois pour une même saisie, sans jamais mémoriser de frappes accidentelles.</p>
       </div>
       <div class="update-row">
-        <button id="resetLearningButton" type="button" data-i18n="resetLearningBtn">Réinitialiser l'apprentissage</button>
+        <button id="resetLearningButton" class="button-danger" type="button" data-i18n="resetLearningBtn">Réinitialiser l'apprentissage</button>
         <span id="resetLearningStatus"></span>
       </div>
     </section>
 
     <section aria-labelledby="profile-title">
       <div>
-        <h2 id="profile-title">Profil linguistique &amp; Contrôle</h2>
-        <p>Adaptez Plume Française à votre profil, mettez l'assistance en pause ou gérez vos mots protégés (Ne jamais corriger).</p>
+        <h2 id="profile-title" data-i18n="profileTitle">Profil linguistique &amp; Contrôle</h2>
+        <p data-i18n="profileIntro">Adaptez Plume Française à votre profil, mettez l'assistance en pause ou gérez vos mots protégés (Ne jamais corriger).</p>
       </div>
       <label class="toggle">
         <input type="checkbox" id="assistivePaused">
-        <div>
-          <strong>Mettre l'assistance en pause</strong>
-          <small>Laisse passer toutes les frappes brutes sans conversion ni suggestion.</small>
-        </div>
+        <span>
+          <strong data-i18n="pauseTitle">Mettre l'assistance en pause</strong>
+          <small data-i18n="pauseDesc">Laisse passer toutes les frappes brutes sans conversion ni suggestion.</small>
+        </span>
       </label>
       <div class="profile-grid">
         <label>
-          <span>Langue maternelle</span>
+          <span data-i18n="nativeLangLabel">Langue maternelle</span>
           <select id="profileNativeLang">
-            <option value="zh-CN">Chinois (Mandarin)</option>
-            <option value="en">Anglais</option>
-            <option value="other">Autre</option>
+            <option value="zh-CN" data-i18n="nativeZh">Chinois (Mandarin)</option>
+            <option value="en" data-i18n="nativeEn">Anglais</option>
+            <option value="other" data-i18n="nativeOther">Autre</option>
           </select>
         </label>
         <label>
-          <span>Niveau</span>
+          <span data-i18n="levelLabel">Niveau</span>
           <select id="profileFrenchLevel">
             <option value="A1">A1</option>
             <option value="A2">A2</option>
@@ -157,82 +159,94 @@
           </select>
         </label>
         <label>
-          <span>Variante</span>
+          <span data-i18n="regionLabel">Variante</span>
           <select id="profileRegion">
-            <option value="ch-romand">Suisse romande</option>
-            <option value="fr">France</option>
-            <option value="ca-qc">Québec</option>
-            <option value="be">Belgique</option>
+            <option value="ch-romand" data-i18n="regionCH">Suisse romande</option>
+            <option value="fr" data-i18n="regionFR">France</option>
+            <option value="ca-qc" data-i18n="regionCA">Québec</option>
+            <option value="be" data-i18n="regionBE">Belgique</option>
           </select>
         </label>
         <label>
-          <span>Domaine</span>
+          <span data-i18n="domainLabel">Domaine</span>
           <select id="profileDomain">
-            <option value="general">Général</option>
-            <option value="tech">Tech / Code</option>
-            <option value="academic">Académique</option>
-            <option value="business">Travail / Business</option>
+            <option value="general" data-i18n="domainGeneral">Général</option>
+            <option value="tech" data-i18n="domainTech">Tech / Code</option>
+            <option value="academic" data-i18n="domainAcademic">Académique</option>
+            <option value="business" data-i18n="domainBusiness">Travail / Business</option>
           </select>
         </label>
         <label>
-          <span>Style</span>
+          <span data-i18n="styleLabel">Style</span>
           <select id="profileStyle">
-            <option value="natural">Naturel</option>
-            <option value="formal">Formel</option>
-            <option value="casual">Familier</option>
+            <option value="natural" data-i18n="styleNatural">Naturel</option>
+            <option value="formal" data-i18n="styleFormal">Formel</option>
+            <option value="casual" data-i18n="styleCasual">Familier</option>
           </select>
         </label>
       </div>
       <div>
-        <h2 style="margin-top: 24px; font-size: 16px;">Mots protégés (Ne jamais corriger)</h2>
+        <h3 class="sub-heading" data-i18n="supTitle">Mots protégés (Ne jamais corriger)</h3>
         <form id="suppressionForm" class="substitution-form">
           <label>
-            <span>Mot brut</span>
+            <span data-i18n="supRawLabel">Mot brut</span>
             <input id="suppressionRaw" name="raw" autocomplete="off" required>
           </label>
           <label>
-            <span>Correction bloquée (optionnel)</span>
+            <span data-i18n="supTargetLabel">Correction bloquée (optionnel)</span>
             <input id="suppressionTarget" name="target" autocomplete="off">
           </label>
-          <button type="submit">Protéger</button>
+          <button type="submit" data-i18n="supProtectBtn">Protéger</button>
         </form>
-        <table aria-label="Mots protégés">
+        <table id="suppressionsTable" aria-label="Mots protégés">
           <thead>
             <tr>
-              <th scope="col">Mot brut</th>
-              <th scope="col">Correction bloquée</th>
+              <th scope="col" data-i18n="supRawCol">Mot brut</th>
+              <th scope="col" data-i18n="supTargetCol">Correction bloquée</th>
               <th scope="col"><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody id="suppressionsBody"></tbody>
         </table>
-        <p id="suppressionsEmpty" class="empty">Aucun mot protégé pour le moment.</p>
+        <p id="suppressionsEmpty" class="empty" data-i18n="supEmpty">Aucun mot protégé pour le moment.</p>
       </div>
     </section>
 
     <section aria-labelledby="wordcloud-title">
       <div>
-        <h2 id="wordcloud-title">Journal des mots difficiles (Wordcloud)</h2>
-        <p>Enregistre uniquement les paires de mots corrigés (jamais vos phrases complètes) pour révision ou export local vers Wordcloud.</p>
+        <h2 id="wordcloud-title" data-i18n="wcTitle">Journal des mots difficiles (Wordcloud)</h2>
+        <p data-i18n="wcIntro">Enregistre uniquement les paires de mots corrigés (jamais vos phrases complètes) pour révision ou export local vers Wordcloud.</p>
       </div>
       <label class="toggle">
         <input type="checkbox" id="learningLedgerEnabled" checked>
-        <div>
-          <strong>Activer le journal local des mots corrigés</strong>
-          <small>Stocké localement sur ce Mac, exportable en CSV/JSON.</small>
-        </div>
+        <span>
+          <strong data-i18n="wcToggleTitle">Activer le journal local des mots corrigés</strong>
+          <small data-i18n="wcToggleDesc">Stocké localement sur ce Mac, exportable en CSV/JSON.</small>
+        </span>
       </label>
       <div class="update-row">
-        <a class="button-link" href="/wordcloud/export?format=csv" download="plume_error_ledger.csv">Exporter CSV</a>
-        <button id="clearLedgerButton" type="button">Effacer le journal</button>
+        <a class="button-link" href="/wordcloud/export?format=csv" download="plume_error_ledger.csv" data-i18n="wcExportBtn">Exporter CSV</a>
+        <button id="clearLedgerButton" class="button-danger" type="button" data-i18n="wcClearBtn">Effacer le journal</button>
         <span id="ledgerStatus" aria-live="polite"></span>
       </div>
+      <table id="ledgerTable" aria-label="Journal des mots difficiles">
+        <thead>
+          <tr>
+            <th scope="col" data-i18n="wcColRaw">Saisie</th>
+            <th scope="col" data-i18n="wcColCorrected">Correction</th>
+            <th scope="col" data-i18n="wcColType">Type</th>
+            <th scope="col" data-i18n="wcColCount">Fois</th>
+          </tr>
+        </thead>
+        <tbody id="ledgerBody"></tbody>
+      </table>
+      <p id="ledgerEmpty" class="empty" data-i18n="wcEmpty">Aucun mot enregistré pour le moment.</p>
     </section>
 
     <section aria-labelledby="updates-title">
       <div>
         <h2 id="updates-title" data-i18n="updatesTitle">Mises à jour</h2>
-        <p data-i18n="updatesIntro">Plume Française ne contacte jamais le réseau de lui-même. Vérifier interroge GitHub pour la dernière version, rien d'autre.</p>
+        <p data-i18n="updatesIntro">Plume Française ne contacte jamais le réseau de lui-même. Le bouton ci-dessous interroge GitHub pour vérifier la dernière version, rien d'autre.</p>
       </div>
       <div class="update-row">
         <button id="checkUpdateButton" type="button" data-i18n="checkUpdateBtn">Vérifier les mises à jour</button>

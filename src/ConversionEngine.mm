@@ -2088,10 +2088,26 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
     }
 
     // Build multi-hypothesis phonetic beam for ear-spelled input
+    NSDictionary<NSString *, NSString *> *profile = [self userProfile];
+    NSString *nativeLanguage = profile[@"nativeLanguage"] ?: @"zh-CN";
+    NSString *style = profile[@"style"] ?: @"natural";
+    NSString *domain = profile[@"domain"] ?: @"general";
+    NSString *region = profile[@"region"] ?: @"ch-romand";
+
     std::vector<PhoneticHyp> pkeyBeam;
     std::string inputSchwaKey;
     if (learnerMode) {
         BuildPhoneticKeyBeam(input, pkeyBeam, inputSchwaKey);
+        if (![nativeLanguage isEqualToString:@"zh-CN"] && pkeyBeam.size() > 1) {
+            std::vector<PhoneticHyp> filteredBeam;
+            filteredBeam.reserve(pkeyBeam.size());
+            for (const auto &hyp : pkeyBeam) {
+                if (hyp.cost <= 0.35 || filteredBeam.empty()) {
+                    filteredBeam.push_back(hyp);
+                }
+            }
+            pkeyBeam.swap(filteredBeam);
+        }
     }
     std::string c1Utf8 = lastCtxWord.length > 0 ? std::string(lastCtxWord.UTF8String) : std::string();
     std::string c2Utf8 = prevCtxWord.length > 0 ? std::string(prevCtxWord.UTF8String) : std::string();
@@ -2159,38 +2175,44 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
 
             // Phase 2: Scene, Style, Domain & Regional Profile weighting
             PlumeInputScene scene = self.activeScene;
-            NSDictionary<NSString *, NSString *> *profile = [self userProfile];
-            NSString *style = profile[@"style"] ?: @"natural";
-            NSString *domain = profile[@"domain"] ?: @"general";
-            NSString *region = profile[@"region"] ?: @"ch-romand";
             if (isPhraseCandidate) {
                 if (scene == PlumeInputSceneChat || [style isEqualToString:@"casual"])
                     score += 1.2;
                 else if (scene == PlumeInputSceneMailDocs || [style isEqualToString:@"formal"])
                     score -= 1.0;
             }
-            if (learnerMode) {
-                static NSSet *romandWords;
-                static NSSet *techDomainWords;
-                static NSSet *businessDomainWords;
-                static NSSet *academicDomainWords;
-                static dispatch_once_t profOnce;
-                dispatch_once(&profOnce, ^{
-                    romandWords = [NSSet setWithArray:@[ @"septante", @"huitante", @"nonante", @"dejeuner", @"diner", @"souper", @"natel", @"panosse", @"salutations" ]];
-                    techDomainWords = [NSSet setWithArray:@[ @"serveur", @"deploiement", @"requete", @"donnees", @"systeme", @"interface", @"version", @"fichier", @"reseau", @"application" ]];
-                    businessDomainWords = [NSSet setWithArray:@[ @"reunion", @"rendez-vous", @"facture", @"devis", @"contrat", @"disponibilite", @"disponible", @"retour", @"cordialement", @"salutations" ]];
-                    academicDomainWords = [NSSet setWithArray:@[ @"hypothese", @"analyse", @"methode", @"recherche", @"resultat", @"conclusion", @"reference", @"chapitre", @"theorie", @"experience" ]];
-                });
-                if ([region isEqualToString:@"ch-romand"] && [romandWords containsObject:candidateNormalized]) {
-                    score += 1.5;
-                }
-                if ([domain isEqualToString:@"tech"] && [techDomainWords containsObject:candidateNormalized]) {
-                    score += 1.2;
-                } else if ([domain isEqualToString:@"business"] && [businessDomainWords containsObject:candidateNormalized]) {
-                    score += 1.2;
-                } else if ([domain isEqualToString:@"academic"] && [academicDomainWords containsObject:candidateNormalized]) {
-                    score += 1.2;
-                }
+            static NSSet *romandWords;
+            static NSSet *quebecWords;
+            static NSSet *belgianWords;
+            static NSSet *franceWords;
+            static NSSet *techDomainWords;
+            static NSSet *businessDomainWords;
+            static NSSet *academicDomainWords;
+            static dispatch_once_t profOnce;
+            dispatch_once(&profOnce, ^{
+                romandWords = [NSSet setWithArray:@[ @"septante", @"huitante", @"nonante", @"dejeuner", @"diner", @"souper", @"natel", @"panosse", @"salutations", @"epfl", @"unil", @"cff" ]];
+                quebecWords = [NSSet setWithArray:@[ @"courriel", @"char", @"depanneur", @"fin de semaine", @"blonde", @"chum", @"magasiner", @"tuque" ]];
+                belgianWords = [NSSet setWithArray:@[ @"septante", @"nonante", @"gsm", @"minerval", @"torchon", @"carrousel", @"kot" ]];
+                franceWords = [NSSet setWithArray:@[ @"portable", @"soixante-dix", @"quatre-vingts", @"quatre-vingt-dix", @"mail", @"voiture", @"weekend" ]];
+                techDomainWords = [NSSet setWithArray:@[ @"serveur", @"deploiement", @"requete", @"donnees", @"systeme", @"interface", @"version", @"fichier", @"reseau", @"application", @"memoire", @"variable", @"fonction", @"algorithme" ]];
+                businessDomainWords = [NSSet setWithArray:@[ @"reunion", @"rendez-vous", @"facture", @"devis", @"contrat", @"disponibilite", @"disponible", @"retour", @"cordialement", @"salutations", @"client", @"projet" ]];
+                academicDomainWords = [NSSet setWithArray:@[ @"hypothese", @"analyse", @"methode", @"recherche", @"resultat", @"conclusion", @"reference", @"chapitre", @"theorie", @"experience", @"etude", @"cours", @"examen" ]];
+            });
+            if ([region isEqualToString:@"ch-romand"] && [romandWords containsObject:candidateNormalized]) {
+                score += 1.8;
+            } else if ([region isEqualToString:@"ca-qc"] && [quebecWords containsObject:candidateNormalized]) {
+                score += 1.8;
+            } else if ([region isEqualToString:@"be"] && [belgianWords containsObject:candidateNormalized]) {
+                score += 1.8;
+            } else if ([region isEqualToString:@"fr"] && [franceWords containsObject:candidateNormalized]) {
+                score += 1.5;
+            }
+            if ([domain isEqualToString:@"tech"] && [techDomainWords containsObject:candidateNormalized]) {
+                score += 1.4;
+            } else if ([domain isEqualToString:@"business"] && [businessDomainWords containsObject:candidateNormalized]) {
+                score += 1.4;
+            } else if ([domain isEqualToString:@"academic"] && [academicDomainWords containsObject:candidateNormalized]) {
+                score += 1.4;
             }
 
             // Gender + curated context constraints
@@ -2692,8 +2714,9 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
     }
 
     BOOL hasExactMatch = exactMatches.count > 0;
-    NSString *normCtx = [self normalizeFrenchText:context ?: @""];
-    NSArray<NSString *> *ctxTokens = [normCtx componentsSeparatedByString:@" "];
+    NSString *normCtx = [[self normalizeFrenchText:context ?: @""]
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSArray<NSString *> *ctxTokens = normCtx.length > 0 ? [normCtx componentsSeparatedByString:@" "] : @[];
     NSString *lastCtxWord = ctxTokens.lastObject ?: @"";
     NSString *prevCtxWord = ctxTokens.count >= 2 ? ctxTokens[ctxTokens.count - 2] : @"";
 
@@ -2730,19 +2753,26 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         }
     }
     BOOL suppressAutoExactForCodeCollision = isEnglishHomograph && !hasPositiveFrenchContext;
+    if (self.activeScene == PlumeInputSceneCode && !hasPositiveFrenchContext &&
+        ([normalized isEqualToString:@"in"] || [normalized isEqualToString:@"is"])) {
+        suppressAutoExactForCodeCollision = YES;
+    }
 
     NSString *substitutionRaw = self.substitutions[normalized];
     NSString *substitution = substitutionRaw ? [self candidate:substitutionRaw matchingCaseOfInput:originalInput] : nil;
     NSArray *learnedSelections = [self learnedSelectionsForInput:originalInput];
 
+    NSDictionary<NSString *, NSString *> *userProf = [self userProfile];
+    NSString *userStyle = userProf[@"style"] ?: @"natural";
+    NSString *userFrenchLevel = userProf[@"frenchLevel"] ?: @"B1";
+
     __block NSString *shorthandExpansion = nil;
     if (learnerMode) {
-        NSString *userStyle = [self userProfile][@"style"] ?: @"natural";
         BOOL isFormalContext = (self.activeScene == PlumeInputSceneMailDocs || [userStyle isEqualToString:@"formal"]);
         static NSSet *casualOnlyShorthands;
         static dispatch_once_t casOnce;
         dispatch_once(&casOnce, ^{
-            casualOnlyShorthands = [NSSet setWithArray:@[ @"tkt", @"stp" ]];
+            casualOnlyShorthands = [NSSet setWithArray:@[ @"tkt", @"stp", @"mdr", @"slt" ]];
         });
         if (!(isFormalContext && [casualOnlyShorthands containsObject:normalized])) {
             [[self currentFrenchDatabaseQueue] inDatabase:^(FMDatabase *db) {
@@ -2754,6 +2784,10 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
             if ([normalized isEqualToString:@"dsl"] &&
                 [[preference stringForKey:@"genderAgreement"] isEqualToString:@"feminine"]) {
                 shorthandExpansion = @"désolée";
+            }
+            if ([normalized isEqualToString:@"cdlt"] &&
+                (self.activeScene == PlumeInputSceneChat || [userStyle isEqualToString:@"casual"])) {
+                shorthandExpansion = @"cordialement";
             }
             if (shorthandExpansion.length > 0) {
                 shorthandExpansion = [self candidate:shorthandExpansion matchingCaseOfInput:originalInput];
@@ -2863,14 +2897,34 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         }
     }
 
-    // Learner homophone rescues ("ils son" -> "sont", "nous a" -> "a", "n'a" -> "a"):
-    if ([lastCtxNorm isEqualToString:@"ils"] || [lastCtxNorm isEqualToString:@"elles"]) {
+    // Learner homophone rescues ("ils son" -> "sont", "ils on" -> "ont", "il et" -> "est", "il ce" -> "se", "tu vas ou" -> "où", "il va a" -> "à"):
+    if ([lastCtxWord isEqualToString:@"ils"] || [lastCtxWord isEqualToString:@"elles"]) {
         if ([normalized isEqualToString:@"son"]) {
             [grammarPromotedForms addObject:[self candidate:@"sont" matchingCaseOfInput:originalInput]];
+        } else if ([normalized isEqualToString:@"on"]) {
+            [grammarPromotedForms addObject:[self candidate:@"ont" matchingCaseOfInput:originalInput]];
         }
+    }
+    if ([lastCtxWord isEqualToString:@"il"] || [lastCtxWord isEqualToString:@"elle"] || [lastCtxWord isEqualToString:@"on"]) {
+        if ([normalized isEqualToString:@"et"]) {
+            [grammarPromotedForms addObject:[self candidate:@"est" matchingCaseOfInput:originalInput]];
+        } else if ([normalized isEqualToString:@"ce"]) {
+            [grammarPromotedForms addObject:[self candidate:@"se" matchingCaseOfInput:originalInput]];
+        }
+    }
+    if ([normalized isEqualToString:@"ou"] &&
+        (([lastCtxWord isEqualToString:@"vas"] || [lastCtxWord isEqualToString:@"va"] ||
+          [lastCtxWord isEqualToString:@"est"] || [lastCtxWord isEqualToString:@"es"] ||
+          [lastCtxWord isEqualToString:@"ville"] || [lastCtxWord isEqualToString:@"moment"] ||
+          [lastCtxWord isEqualToString:@"jour"] || [lastCtxWord isEqualToString:@"pays"]))) {
+        [grammarPromotedForms addObject:[self candidate:@"où" matchingCaseOfInput:originalInput]];
+    }
+    if ([normalized isEqualToString:@"deja"] && normCtx.length == 0) {
+        [grammarPromotedForms addObject:[self candidate:@"déjà" matchingCaseOfInput:originalInput]];
     }
     if ([normalized isEqualToString:@"a"]) {
         static NSSet *avoirVerbContextWords;
+        static NSSet *prepositionAContextWords;
         static dispatch_once_t avoirCtxToken;
         dispatch_once(&avoirCtxToken, ^{
             avoirVerbContextWords = [NSSet setWithArray:@[
@@ -2878,9 +2932,16 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
                 @"le", @"la", @"les", @"l'", @"lui", @"leur", @"y", @"en",
                 @"qui", @"il", @"elle", @"on", @"ca", @"cela", @"ceci", @"n'", @"ne"
             ]];
+            prepositionAContextWords = [NSSet setWithArray:@[
+                @"va", @"vas", @"vais", @"allons", @"allez", @"vont",
+                @"c'est", @"c’est", @"est", @"suis", @"es", @"sommes", @"etes", @"sont",
+                @"jusqu", @"face", @"grace", @"quant", @"meeting", @"rendez-vous", @"cours", @"examen"
+            ]];
         });
-        if ([avoirVerbContextWords containsObject:lastCtxNorm]) {
+        if ([avoirVerbContextWords containsObject:lastCtxWord]) {
             [grammarPromotedForms addObject:[self candidate:@"a" matchingCaseOfInput:originalInput]];
+        } else if ([prepositionAContextWords containsObject:lastCtxWord]) {
+            [grammarPromotedForms addObject:[self candidate:@"à" matchingCaseOfInput:originalInput]];
         }
     }
 
@@ -2912,6 +2973,14 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
             });
             NSString *copulaCheck = [degreeAdverbs containsObject:lastCtxWord] ? prevCtxWord : lastCtxWord;
             NSString *baseWord = exactMatches.firstObject;
+            if ([[baseWord lowercaseString] hasSuffix:@"e"] && exactMatches.count > 1) {
+                for (NSString *cand in exactMatches) {
+                    if ([cand hasSuffix:@"é"] || ![cand.lowercaseString hasSuffix:@"e"]) {
+                        baseWord = cand;
+                        break;
+                    }
+                }
+            }
             NSString *normBase = [self normalizeFrenchText:baseWord];
             if ([copulaForms containsObject:copulaCheck] &&
                 ![[baseWord lowercaseString] hasSuffix:@"e"] &&
@@ -3072,6 +3141,7 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
 
     BOOL inputSuppressed = [self isInputSuppressed:originalInput];
     BOOL codeSceneSafety = (self.activeScene == PlumeInputSceneCode && !userTypedExplicitAccent && !hasPositiveFrenchContext);
+    BOOL c1Conservative = [userFrenchLevel isEqualToString:@"C1"];
 
     BOOL highConfidenceAutoCommit = !inputSuppressed && !codeSceneSafety &&
                                     ((substitution != nil) ||
@@ -3083,8 +3153,8 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
                                      elisionLeadsPrefixMatches ||
                                      elisionBeatsRareExactMatch ||
                                      (hasActiveVerbContext && !hasExactMatch && conjugations.count > 0) ||
-                                     (prefixContextPredictions.count == 1 && originalInput.length >= 4 && prefixMatches.count < 3) ||
-                                     (highConfidenceCorrection && !hasExactMatch && prefixMatches.count == 0 && !elided));
+                                     (!c1Conservative && prefixContextPredictions.count == 1 && originalInput.length >= 4 && prefixMatches.count < 3) ||
+                                     (!c1Conservative && highConfidenceCorrection && !hasExactMatch && prefixMatches.count == 0 && !elided));
     if (autoCommitDefault)
         *autoCommitDefault = highConfidenceAutoCommit;
 
@@ -3178,7 +3248,22 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         ];
     }
 
-    return [self mergeFrenchCandidateGroups:groups maxResults:50];
+    NSArray *merged = [self mergeFrenchCandidateGroups:groups maxResults:50];
+    if (!inputSuppressed && merged.count > 0) {
+        NSMutableArray *filtered = [NSMutableArray arrayWithCapacity:merged.count];
+        for (NSString *cand in merged) {
+            if (![self isInput:originalInput suppressedForTarget:cand]) {
+                [filtered addObject:cand];
+            }
+        }
+        if (filtered.count > 0) {
+            if (autoCommitDefault && *autoCommitDefault && ![filtered.firstObject isEqualToString:merged.firstObject]) {
+                *autoCommitDefault = NO;
+            }
+            return filtered;
+        }
+    }
+    return merged;
 }
 
 - (NSArray *)learnedSelectionsForInput:(NSString *)input {
@@ -3507,20 +3592,32 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSString *lastBeforeDet = [trimmedBeforeDet componentsSeparatedByString:@" "].lastObject ?: @"";
     static NSSet *directSubjectCliticHeads;
+    static NSSet *dualGenderOrEpiceneNouns;
     static dispatch_once_t dscOnce;
     dispatch_once(&dscOnce, ^{
-        directSubjectCliticHeads = [NSSet setWithArray:@[ @"je", @"j'", @"tu", @"il", @"elle", @"on", @"nous", @"vous", @"ils", @"elles", @"ne", @"n'", @"qui" ]];
+        directSubjectCliticHeads = [NSSet setWithArray:@[
+            @"je", @"j'", @"tu", @"il", @"elle", @"on", @"nous", @"vous", @"ils", @"elles", @"ne", @"n'", @"qui",
+            @"me", @"m'", @"te", @"t'", @"se", @"s'", @"lui", @"leur", @"y", @"en"
+        ]];
+        dualGenderOrEpiceneNouns = [NSSet setWithArray:@[
+            @"livre", @"tour", @"enfant", @"artiste", @"poste", @"mode", @"memoire",
+            @"voile", @"manche", @"somme", @"vase", @"critique", @"aide", @"garde", @"guide"
+        ]];
     });
     if ([directSubjectCliticHeads containsObject:lastBeforeDet])
         return nil;
 
     NSString *normTarget = [self normalizeFrenchText:resolvedTarget];
+    if ([dualGenderOrEpiceneNouns containsObject:normTarget])
+        return nil;
     NSDictionary *entry = nil;
     @synchronized(self) {
         entry = _nounGenderCache[normTarget];
     }
     NSString *gender = entry[@"gender"];
     BOOL elides = [entry[@"elides"] boolValue];
+    if (ForbidsFrenchElision(normTarget))
+        elides = NO;
 
     NSString *det = [self normalizeFrenchText:trimmedPrev];
     NSString *replacementWithSep = nil;
@@ -3788,7 +3885,8 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
                 [preference setInteger:persistedCount forKey:@"navHintShownCount"];
             }
         }
-        if (!tag && activeSubject.length == 0) {
+        NSString *frenchLevel = [self userProfile][@"frenchLevel"] ?: @"B1";
+        if (!tag && activeSubject.length == 0 && ![frenchLevel isEqualToString:@"C1"]) {
             tag = [self genderLabelForNormalizedWord:normCand];
         }
 
@@ -3860,11 +3958,12 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
     if (norm.length == 0)
         return;
     long long now = (long long)[[NSDate date] timeIntervalSince1970];
+    int initialRevertCount = (target.length > 0) ? 0 : 2;
     [_subDbQueue inDatabase:^(FMDatabase *db) {
         [db executeUpdate:@"INSERT INTO suppression_rules (raw_normalized, suppressed_target, revert_count, active, created_at) "
-                          @"VALUES (?, ?, 2, 1, ?) "
-                          @"ON CONFLICT(raw_normalized) DO UPDATE SET suppressed_target = excluded.suppressed_target, active = 1, revert_count = MAX(revert_count, 2)",
-                          norm, target ?: @"", @(now)];
+                          @"VALUES (?, ?, ?, 1, ?) "
+                          @"ON CONFLICT(raw_normalized) DO UPDATE SET suppressed_target = excluded.suppressed_target, active = 1, revert_count = excluded.revert_count",
+                          norm, target ?: @"", @(initialRevertCount), @(now)];
     }];
 }
 
@@ -3885,7 +3984,25 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         return NO;
     __block BOOL suppressed = NO;
     [_subDbQueue inDatabase:^(FMDatabase *db) {
-        FMResultSet *res = [db executeQuery:@"SELECT 1 FROM suppression_rules WHERE raw_normalized = ? AND active = 1 LIMIT 1", norm];
+        FMResultSet *res = [db executeQuery:@"SELECT 1 FROM suppression_rules WHERE raw_normalized = ? AND active = 1 AND (suppressed_target = '' OR revert_count >= 2) LIMIT 1", norm];
+        if ([res next])
+            suppressed = YES;
+        [res close];
+    }];
+    return suppressed;
+}
+
+- (BOOL)isInput:(NSString *)rawInput suppressedForTarget:(NSString *)target {
+    if (!_subDbQueue || rawInput.length == 0 || target.length == 0)
+        return NO;
+    NSString *norm = [self normalizeFrenchText:rawInput];
+    NSString *cleanTarget = [[ConversionEngine stripCandidateAnnotation:target] lowercaseString];
+    if (norm.length == 0 || cleanTarget.length == 0)
+        return NO;
+    __block BOOL suppressed = NO;
+    [_subDbQueue inDatabase:^(FMDatabase *db) {
+        FMResultSet *res = [db executeQuery:@"SELECT 1 FROM suppression_rules WHERE raw_normalized = ? AND active = 1 AND (suppressed_target = '' OR LOWER(suppressed_target) = ?) LIMIT 1",
+                                            norm, cleanTarget];
         if ([res next])
             suppressed = YES;
         [res close];
@@ -3961,7 +4078,7 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
 #pragma mark - Phase 3: Sentence-Level Grammar Assistant & Privacy-First Error Ledger
 
 - (NSDictionary<NSString *, NSString *> *)grammarSuggestionForSentenceTokens:(NSArray<NSString *> *)tokens {
-    if (tokens.count < 2 || !_frenchDbQueue)
+    if (!IsLearnerModeEnabled() || tokens.count < 2 || !_frenchDbQueue)
         return nil;
 
     NSString *lastRaw = tokens.lastObject;
@@ -3970,6 +4087,7 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
     NSString *prevNorm = [self normalizeFrenchText:prevRaw];
     if (lastNorm.length == 0 || prevNorm.length == 0)
         return nil;
+    NSString *prev2Norm = tokens.count >= 3 ? [self normalizeFrenchText:tokens[tokens.count - 3]] : @"";
 
     // 1. Mandatory French preposition contractions ("à le" -> "au", "à les" -> "aux", "de le" -> "du", "de les" -> "des", "si il" -> "s’il")
     NSDictionary<NSString *, NSString *> *contractions = @{
@@ -3980,8 +4098,14 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         @"si|il" : @"s’il",
         @"si|ils" : @"s’ils",
     };
+    static NSSet *verbsTakingDeClitic;
+    static dispatch_once_t vdcOnce;
+    dispatch_once(&vdcOnce, ^{
+        verbsTakingDeClitic = [NSSet setWithArray:@[ @"viens", @"vient", @"essaie", @"essaye", @"fini", @"finis", @"finit", @"decide", @"oublie", @"arrete" ]];
+    });
     NSString *pairKey = [NSString stringWithFormat:@"%@|%@", prevNorm, lastNorm];
-    if (contractions[pairKey]) {
+    if (contractions[pairKey] &&
+        !([pairKey isEqualToString:@"de|le"] && [verbsTakingDeClitic containsObject:prev2Norm])) {
         return @{
             @"wrong" : [NSString stringWithFormat:@"%@ %@", prevRaw, lastRaw],
             @"suggestion" : contractions[pairKey],
@@ -4015,9 +4139,60 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
             @"ruleId" : @"subject_verb_agreement"
         };
     }
+    // Regular -er subject-verb agreement ("nous mange" -> "mangeons", "vous parle" -> "parlez")
+    if (([prevNorm isEqualToString:@"nous"] || [prevNorm isEqualToString:@"vous"]) &&
+        lastNorm.length >= 4 && ([lastNorm hasSuffix:@"e"] || ([prevNorm isEqualToString:@"vous"] && [lastNorm hasSuffix:@"es"]))) {
+        NSString *stem = [lastNorm hasSuffix:@"es"] ? [lastNorm substringToIndex:lastNorm.length - 2] : [lastNorm substringToIndex:lastNorm.length - 1];
+        NSString *infCandidate = [stem stringByAppendingString:@"er"];
+        NSString *targetSuffix = [prevNorm isEqualToString:@"nous"]
+            ? (([stem hasSuffix:@"g"]) ? @"eons" : @"ons")
+            : @"ez";
+        NSString *conjugatedNorm = [stem stringByAppendingString:targetSuffix];
+        __block NSString *matchedForm = nil;
+        [[self currentFrenchDatabaseQueue] inDatabase:^(FMDatabase *db) {
+            FMResultSet *r = [db executeQuery:@"SELECT form FROM french_conjugations WHERE lemma_normalized = ? AND form_normalized = ? LIMIT 1", infCandidate, conjugatedNorm];
+            if ([r next])
+                matchedForm = [r stringForColumn:@"form"];
+            [r close];
+        }];
+        if (matchedForm.length > 0) {
+            return @{
+                @"wrong" : lastRaw,
+                @"suggestion" : [self candidate:matchedForm matchingCaseOfInput:lastRaw],
+                @"reason" : [NSString stringWithFormat:@"Accord sujet-verbe après « %@ »", prevRaw],
+                @"ruleId" : @"subject_verb_agreement"
+            };
+        }
+    }
+
+    // Past participle agreement with être ("elle est allé" -> "allée", "ils sont allé" -> "allés")
+    if (([prev2Norm isEqualToString:@"elle"] && [prevNorm isEqualToString:@"est"]) ||
+        (([prev2Norm isEqualToString:@"ils"] || [prev2Norm isEqualToString:@"elles"]) && [prevNorm isEqualToString:@"sont"])) {
+        static NSSet *etreParticiples;
+        static dispatch_once_t epOnce;
+        dispatch_once(&epOnce, ^{
+            etreParticiples = [NSSet setWithArray:@[ @"alle", @"arrive", @"parti", @"venu", @"entre", @"sorti", @"tombe", @"reste", @"rentre", @"monte", @"descendu" ]];
+        });
+        if ([etreParticiples containsObject:lastNorm]) {
+            NSString *ending = [prev2Norm isEqualToString:@"elle"] ? @"e" : ([prev2Norm isEqualToString:@"elles"] ? @"es" : @"s");
+            NSString *agreed = [lastRaw stringByAppendingString:ending];
+            return @{
+                @"wrong" : lastRaw,
+                @"suggestion" : agreed,
+                @"reason" : [NSString stringWithFormat:@"Accord du participe avec « %@ »", prev2Norm],
+                @"ruleId" : @"participle_agreement"
+            };
+        }
+    }
 
     // 3. Infinitive after modal/preposition ("je vais mangé" -> "manger", "pour parles" -> "parler")
-    if (([prevNorm isEqualToString:@"pour"] || [prevNorm isEqualToString:@"sans"] ||
+    static NSSet *fixedPrepLocutions;
+    static dispatch_once_t fplOnce;
+    dispatch_once(&fplOnce, ^{
+        fixedPrepLocutions = [NSSet setWithArray:@[ @"sans|cesse", @"sans|doute", @"pour|compte", @"pour|suite" ]];
+    });
+    if (![fixedPrepLocutions containsObject:pairKey] &&
+        ([prevNorm isEqualToString:@"pour"] || [prevNorm isEqualToString:@"sans"] ||
          [prevNorm isEqualToString:@"vais"] || [prevNorm isEqualToString:@"vas"] ||
          [prevNorm isEqualToString:@"va"] || [prevNorm isEqualToString:@"veux"] ||
          [prevNorm isEqualToString:@"peux"] || [prevNorm isEqualToString:@"dois"]) &&
@@ -4063,14 +4238,10 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
 
     // 4. Plural determiner + singular noun missing '-s' ("les chat" -> "les chats", "deux livre" -> "deux livres")
     static NSSet *pluralDets;
+    static NSSet *cliticSubjectGuards;
     static dispatch_once_t plOnce;
     dispatch_once(&plOnce, ^{
         pluralDets = [NSSet setWithArray:@[ @"les", @"des", @"ces", @"mes", @"tes", @"ses", @"nos", @"vos", @"leurs", @"deux", @"trois", @"quatre", @"cinq", @"plusieurs", @"quelques" ]];
-    });
-    NSString *prev2Norm = tokens.count >= 3 ? [self normalizeFrenchText:tokens[tokens.count - 3]] : @"";
-    static NSSet *cliticSubjectGuards;
-    static dispatch_once_t csgOnce;
-    dispatch_once(&csgOnce, ^{
         cliticSubjectGuards = [NSSet setWithArray:@[ @"je", @"tu", @"il", @"elle", @"on", @"nous", @"vous", @"ils", @"elles", @"qui" ]];
     });
     if ([pluralDets containsObject:prevNorm] && lastNorm.length >= 3 &&
@@ -4086,8 +4257,17 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
             if (it != pMap->end())
                 pm = it->second;
         }
-        if ((pm & (PLUME_POS_NOUN_M | PLUME_POS_NOUN_F)) && !(pm & (PLUME_POS_ADV | PLUME_POS_VERB))) {
-            NSString *plNorm = [lastNorm stringByAppendingString:@"s"];
+        if ((pm & (PLUME_POS_NOUN_M | PLUME_POS_NOUN_F)) && !(pm & PLUME_POS_ADV)) {
+            NSString *plNorm = nil;
+            if ([lastNorm isEqualToString:@"travail"]) {
+                plNorm = @"travaux";
+            } else if ([lastNorm hasSuffix:@"al"] && ![lastNorm isEqualToString:@"bal"] && ![lastNorm isEqualToString:@"festival"]) {
+                plNorm = [[lastNorm substringToIndex:lastNorm.length - 1] stringByAppendingString:@"ux"];
+            } else if ([lastNorm hasSuffix:@"eau"] || [lastNorm hasSuffix:@"eu"]) {
+                plNorm = [lastNorm stringByAppendingString:@"x"];
+            } else {
+                plNorm = [lastNorm stringByAppendingString:@"s"];
+            }
             __block NSString *plWord = nil;
             [_frenchDbQueue inDatabase:^(FMDatabase *db) {
                 FMResultSet *r = [db executeQuery:@"SELECT word FROM french_words WHERE normalized = ? AND frequency >= 500000 ORDER BY frequency DESC LIMIT 1", plNorm];
@@ -4130,6 +4310,22 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
                           @"VALUES (?, ?, ?, 1, ?) "
                           @"ON CONFLICT(raw_input, corrected_word, error_type) DO UPDATE SET count = count + 1, last_seen_at = excluded.last_seen_at",
                           rawLower, corrClean, errorType ?: @"spelling", @(now)];
+    }];
+}
+
+- (void)removeCorrectionEventForRawInput:(NSString *)rawInput
+                           correctedWord:(NSString *)correctedWord {
+    if (!_subDbQueue || rawInput.length == 0 || correctedWord.length == 0)
+        return;
+    NSString *rawLower = [[self normalizeFrenchText:rawInput] lowercaseString];
+    NSString *corrClean = [ConversionEngine stripCandidateAnnotation:correctedWord];
+    if (rawLower.length == 0 || corrClean.length == 0)
+        return;
+    [_subDbQueue inDatabase:^(FMDatabase *db) {
+        [db executeUpdate:@"UPDATE error_ledger SET count = count - 1 WHERE raw_input = ? AND corrected_word = ? AND count > 1",
+                          rawLower, corrClean];
+        [db executeUpdate:@"DELETE FROM error_ledger WHERE raw_input = ? AND corrected_word = ? AND count <= 1",
+                          rawLower, corrClean];
     }];
 }
 

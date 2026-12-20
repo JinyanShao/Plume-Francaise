@@ -7,11 +7,16 @@ static NSString *const kCommitWordWithSpaceKey = @"commitWordWithSpace";
 static NSString *const kGenderAgreementKey = @"genderAgreement";
 static NSString *const kKeyboardLayoutKey = @"keyboardLayout";
 static NSString *const kLearnerModeKey = @"learnerMode";
+static NSString *const kAssistivePausedKey = @"assistivePaused";
 static NSString *const kLearnerModeMenuTitle = @"Mode d’aide (Apprenant)";
+static NSString *const kAssistivePausedMenuTitle = @"Mettre l’assistance en pause";
+static NSString *const kTipsMenuTitle = @"Astuces de saisie";
 
 @implementation InputApplicationDelegate {
     NSMenuItem *_commitWordWithSpaceItem;
     NSMenuItem *_learnerModeItem;
+    NSMenuItem *_assistivePausedItem;
+    NSMenuItem *_tipsItem;
     NSMenuItem *_genderUnspecifiedItem;
     NSMenuItem *_genderMasculineItem;
     NSMenuItem *_genderFeminineItem;
@@ -30,6 +35,7 @@ static NSString *const kLearnerModeMenuTitle = @"Mode d’aide (Apprenant)";
         [_menu addItem:[NSMenuItem separatorItem]];
         [_menu addItem:[[NSMenuItem alloc] initWithTitle:@"Valider le mot avec Espace" action:nil keyEquivalent:@""]];
         [_menu addItem:[[NSMenuItem alloc] initWithTitle:kLearnerModeMenuTitle action:nil keyEquivalent:@""]];
+        [_menu addItem:[[NSMenuItem alloc] initWithTitle:kAssistivePausedMenuTitle action:nil keyEquivalent:@""]];
 
         NSMenu *genreSubmenu = [[NSMenu alloc] initWithTitle:@"Genre"];
         [genreSubmenu addItem:[[NSMenuItem alloc] initWithTitle:@"Non précisé" action:nil keyEquivalent:@""]];
@@ -40,6 +46,7 @@ static NSString *const kLearnerModeMenuTitle = @"Mode d’aide (Apprenant)";
         [_menu addItem:genreItem];
 
         [_menu addItem:[NSMenuItem separatorItem]];
+        [_menu addItem:[[NSMenuItem alloc] initWithTitle:kTipsMenuTitle action:nil keyEquivalent:@""]];
         [_menu addItem:[[NSMenuItem alloc] initWithTitle:@"À propos" action:nil keyEquivalent:@""]];
     }
     [self configureMenuItems];
@@ -82,6 +89,24 @@ static NSString *const kLearnerModeMenuTitle = @"Mode d’aide (Apprenant)";
     }
     _learnerModeItem.target = self;
     _learnerModeItem.action = @selector(toggleLearnerMode:);
+
+    _assistivePausedItem = [_menu itemWithTitle:kAssistivePausedMenuTitle];
+    if (!_assistivePausedItem) {
+        _assistivePausedItem = [[NSMenuItem alloc] initWithTitle:kAssistivePausedMenuTitle action:nil keyEquivalent:@""];
+        NSInteger insertIndex = _learnerModeItem ? ([_menu indexOfItem:_learnerModeItem] + 1) : 3;
+        [_menu insertItem:_assistivePausedItem atIndex:MIN(MAX(0, insertIndex), _menu.numberOfItems)];
+    }
+    _assistivePausedItem.target = self;
+    _assistivePausedItem.action = @selector(toggleAssistivePaused:);
+
+    _tipsItem = [_menu itemWithTitle:kTipsMenuTitle];
+    if (!_tipsItem) {
+        _tipsItem = [[NSMenuItem alloc] initWithTitle:kTipsMenuTitle action:nil keyEquivalent:@""];
+        NSInteger insertIndex = aboutMenuItem ? [_menu indexOfItem:aboutMenuItem] : _menu.numberOfItems;
+        [_menu insertItem:_tipsItem atIndex:MIN(MAX(0, insertIndex), _menu.numberOfItems)];
+    }
+    _tipsItem.target = self;
+    _tipsItem.action = @selector(showTipsCard:);
 
     NSMenuItem *genreParentItem = [_menu itemWithTitle:@"Genre"];
     NSMenu *genreSubmenu = genreParentItem.submenu;
@@ -131,6 +156,7 @@ static NSString *const kLearnerModeMenuTitle = @"Mode d’aide (Apprenant)";
     _commitWordWithSpaceItem.state = [preference boolForKey:kCommitWordWithSpaceKey] ? NSControlStateValueOn : NSControlStateValueOff;
     BOOL learnerEnabled = [preference objectForKey:kLearnerModeKey] ? [preference boolForKey:kLearnerModeKey] : YES;
     _learnerModeItem.state = learnerEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    _assistivePausedItem.state = [preference boolForKey:kAssistivePausedKey] ? NSControlStateValueOn : NSControlStateValueOff;
 
     NSString *gender = [preference stringForKey:kGenderAgreementKey] ?: @"unspecified";
     _genderUnspecifiedItem.state = [gender isEqualToString:@"unspecified"] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -150,6 +176,17 @@ static NSString *const kLearnerModeMenuTitle = @"Mode d’aide (Apprenant)";
 - (void)toggleLearnerMode:(NSMenuItem *)sender {
     BOOL current = [preference objectForKey:kLearnerModeKey] ? [preference boolForKey:kLearnerModeKey] : YES;
     [preference setBool:!current forKey:kLearnerModeKey];
+}
+
+- (void)toggleAssistivePaused:(NSMenuItem *)sender {
+    [preference setBool:![preference boolForKey:kAssistivePausedKey] forKey:kAssistivePausedKey];
+}
+
+- (void)showTipsCard:(NSMenuItem *)sender {
+    InputController *controller = [InputController activeController];
+    if (controller) {
+        [controller showOnboardingBanner];
+    }
 }
 
 - (void)selectGenderAgreement:(NSMenuItem *)sender {

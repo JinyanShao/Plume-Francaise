@@ -39,8 +39,10 @@ static BOOL RequestHasValidHost(GCDWebServerRequest *request, NSUInteger activeP
         return NO;
     NSString *localhostHost = [NSString stringWithFormat:@"localhost:%lu", (unsigned long)activePort];
     NSString *ipv4Host = [NSString stringWithFormat:@"127.0.0.1:%lu", (unsigned long)activePort];
+    NSString *ipv6Host = [NSString stringWithFormat:@"[::1]:%lu", (unsigned long)activePort];
     return [host caseInsensitiveCompare:localhostHost] == NSOrderedSame ||
-           [host caseInsensitiveCompare:ipv4Host] == NSOrderedSame;
+           [host caseInsensitiveCompare:ipv4Host] == NSOrderedSame ||
+           [host caseInsensitiveCompare:ipv6Host] == NSOrderedSame;
 }
 
 static BOOL RequestHasTrustedOrigin(GCDWebServerRequest *request, NSUInteger activePort) {
@@ -51,8 +53,10 @@ static BOOL RequestHasTrustedOrigin(GCDWebServerRequest *request, NSUInteger act
         return NO;
     NSString *localhostOrigin = [NSString stringWithFormat:@"http://localhost:%lu", (unsigned long)activePort];
     NSString *ipv4LoopbackOrigin = [NSString stringWithFormat:@"http://127.0.0.1:%lu", (unsigned long)activePort];
+    NSString *ipv6LoopbackOrigin = [NSString stringWithFormat:@"http://[::1]:%lu", (unsigned long)activePort];
     return [origin caseInsensitiveCompare:localhostOrigin] == NSOrderedSame ||
-           [origin caseInsensitiveCompare:ipv4LoopbackOrigin] == NSOrderedSame;
+           [origin caseInsensitiveCompare:ipv4LoopbackOrigin] == NSOrderedSame ||
+           [origin caseInsensitiveCompare:ipv6LoopbackOrigin] == NSOrderedSame;
 }
 
 static BOOL VersionIsNewer(NSString *latest, NSString *current) {
@@ -102,8 +106,8 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
     GCDWebServer *webServer = [[GCDWebServer alloc] init];
     [webServer addGETHandlerForBasePath:@"/"
                           directoryPath:[NSString stringWithFormat:@"%@/%@", [NSBundle mainBundle].resourcePath, @"web"]
-                          indexFilename:nil
-                               cacheAge:3600
+                          indexFilename:@"index.html"
+                               cacheAge:0
                      allowRangeRequests:YES];
 
     [webServer addHandlerForMethod:@"GET"

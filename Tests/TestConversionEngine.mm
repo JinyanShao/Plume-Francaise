@@ -1747,4 +1747,55 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
     XCTAssertTrue([csv containsString:@"appartement"]);
 }
 
+- (void)testAuditFixesRegressionSuite {
+    // 1. h-aspire nouns must NOT elide
+    XCTAssertNil([self.engine articleCorrectionForInput:@"haricot" context:@"le" precedingWord:@"le" resolvedTarget:@"haricot"]);
+    XCTAssertNil([self.engine articleCorrectionForInput:@"haine" context:@"la" precedingWord:@"la" resolvedTarget:@"haine"]);
+    XCTAssertNil([self.engine articleCorrectionForInput:@"héros" context:@"le" precedingWord:@"le" resolvedTarget:@"héros"]);
+
+    // 2. Multi-clitic object pronouns must NOT be rewritten as articles
+    XCTAssertNil([self.engine articleCorrectionForInput:@"donne" context:@"il me le" precedingWord:@"le" resolvedTarget:@"donne"]);
+
+    // 3. Homophone disambiguation & Code scene short keyword protection
+    NSArray *ilsOn = [self.engine getFrenchCandidates:@"on" context:@"ils " autoCommitDefault:NULL];
+    XCTAssertEqualObjects(ilsOn.firstObject, @"ont");
+    NSArray *ilEt = [self.engine getFrenchCandidates:@"et" context:@"il " autoCommitDefault:NULL];
+    XCTAssertEqualObjects(ilEt.firstObject, @"est");
+
+    self.engine.activeScene = PlumeInputSceneCode;
+    BOOL acCode = YES;
+    NSArray *codeIn = [self.engine getFrenchCandidates:@"in" context:@"" autoCommitDefault:&acCode];
+    XCTAssertEqualObjects(codeIn.firstObject, @"in");
+    XCTAssertFalse(acCode);
+    self.engine.activeScene = PlumeInputSceneGeneral;
+
+    // 4. Grammar suggestion fixes & expansions
+    NSDictionary *gFixed = [self.engine grammarSuggestionForSentenceTokens:@[ @"sans", @"cesse" ]];
+    XCTAssertNil(gFixed);
+    NSDictionary *gClitic = [self.engine grammarSuggestionForSentenceTokens:@[ @"je", @"viens", @"de", @"le" ]];
+    XCTAssertNil(gClitic);
+    NSDictionary *s1 = [self.engine grammarSuggestionForSentenceTokens:@[ @"nous", @"mange" ]];
+    XCTAssertEqualObjects(s1[@"suggestion"], @"mangeons");
+    NSDictionary *s2 = [self.engine grammarSuggestionForSentenceTokens:@[ @"les", @"cheval" ]];
+    XCTAssertEqualObjects(s2[@"suggestion"], @"chevaux");
+    NSDictionary *s3 = [self.engine grammarSuggestionForSentenceTokens:@[ @"deux", @"livre" ]];
+    XCTAssertEqualObjects(s3[@"suggestion"], @"livres");
+    NSDictionary *s4 = [self.engine grammarSuggestionForSentenceTokens:@[ @"elle", @"est", @"allé" ]];
+    XCTAssertEqualObjects(s4[@"suggestion"], @"allée");
+
+    // 5. Selective suppressed_target only blocks the targeted correction
+    [self.engine addSuppressionForInput:@"deja" target:@"déja"];
+    XCTAssertFalse([self.engine isInputSuppressed:@"deja"]);
+    XCTAssertTrue([self.engine isInput:@"deja" suppressedForTarget:@"déja"]);
+    XCTAssertFalse([self.engine isInput:@"deja" suppressedForTarget:@"déjà"]);
+    [self.engine removeSuppressionForInput:@"deja"];
+
+    // 6. Remove correction event on Backspace revert
+    [self.engine clearErrorLedger];
+    [self.engine recordCorrectionEventForRawInput:@"farmacie" correctedWord:@"pharmacie" errorType:@"phonetic_or_spelling"];
+    XCTAssertEqual([self.engine errorLedgerEntriesWithLimit:10].count, 1);
+    [self.engine removeCorrectionEventForRawInput:@"farmacie" correctedWord:@"pharmacie"];
+    XCTAssertEqual([self.engine errorLedgerEntriesWithLimit:10].count, 0);
+}
+
 @end

@@ -43,5 +43,6 @@ extern NSString *const PlumeKeyboardLayoutDidChangeNotification;
 - (void)resetContext;
 - (void)applyKeyboardLayoutForClient:(id)sender;
 - (NSDictionary<NSString *, NSString *> *)pendingGrammarSuggestion;
+- (void)showOnboardingBanner;
 
 @end

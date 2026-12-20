@@ -163,6 +163,13 @@ static BOOL ShouldCommitWordWithSpace(void) {
     return [preference boolForKey:@"commitWordWithSpace"];
 }
 
+static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
+    if (cleanText.length <= original.length || ![cleanText hasPrefix:original])
+        return NO;
+    NSString *suffix = [cleanText substringFromIndex:original.length];
+    return [[suffix stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length] == 0;
+}
+
 @implementation InputController
 
 + (instancetype)activeController {
@@ -583,7 +590,8 @@ static BOOL ShouldCommitWordWithSpace(void) {
     _lastCommittedRawOutput = [output copy];
 
     if (original.length > 0 && !hadDirectDigits && !isReverseLookup &&
-        ![cleanText isEqualToString:original]) {
+        ![cleanText isEqualToString:original] &&
+        !IsDigitAppendedToInput(cleanText, original)) {
         _pendingUndoRawInput = [original copy];
         _pendingUndoCommittedOutput = [output copy];
         _pendingUndoCleanWord = [cleanText copy];
@@ -653,6 +661,8 @@ static BOOL ShouldCommitWordWithSpace(void) {
                         [sender insertText:_pendingUndoRawInput replacementRange:replaceRange];
                         [engine recordAutoCorrectionRevertForInput:_pendingUndoRawInput
                                                     committedTarget:_pendingUndoCleanWord];
+                        [engine removeCorrectionEventForRawInput:_pendingUndoRawInput
+                                                   correctedWord:_pendingUndoCleanWord];
                         reverted = YES;
                     }
                 }
@@ -735,6 +745,7 @@ static BOOL ShouldCommitWordWithSpace(void) {
         _recentDirectDigits = nil;
         _deadKeyState = 0;
         if (!hasBufferedText) {
+            _pendingGrammarSuggestion = nil;
             if ([self ownsSharedCandidates] && [sharedCandidates isVisible]) {
                 [sharedCandidates hide];
             }
@@ -810,30 +821,18 @@ static BOOL ShouldCommitWordWithSpace(void) {
         }
     }
 
+    if (!hasBufferedText && (keyCode == KEY_ARROW_UP || keyCode == KEY_ARROW_DOWN)) {
+        _pendingGrammarSuggestion = nil;
+    }
+
     if (keyCode == KEY_TAB || keyCode == KEY_ARROW_LEFT || keyCode == KEY_ARROW_RIGHT ||
         keyCode == KEY_HOME || keyCode == KEY_END) {
         _swallowNextSpaceAfterPunctuation = NO;
         _recentDirectDigits = nil;
-        if (keyCode == KEY_TAB && !hasBufferedText && _pendingGrammarSuggestion != nil) {
-            NSString *wrong = _pendingGrammarSuggestion[@"wrong"];
-            NSString *suggestion = _pendingGrammarSuggestion[@"suggestion"];
-            _pendingGrammarSuggestion = nil;
-            if (wrong.length > 0 && suggestion.length > 0 &&
-                [sender respondsToSelector:@selector(selectedRange)] &&
-                [sender respondsToSelector:@selector(stringFromRange:actualRange:)] &&
-                [sender respondsToSelector:@selector(insertText:replacementRange:)]) {
-                NSRange sel = [sender selectedRange];
-                NSString *wrongWithSpace = [wrong stringByAppendingString:@" "];
-                NSUInteger len = wrongWithSpace.length;
-                if (sel.location != NSNotFound && sel.length == 0 && sel.location >= len) {
-                    NSRange replaceRange = NSMakeRange(sel.location - len, len);
-                    NSRange actual = NSMakeRange(0, 0);
-                    NSString *preceding = [sender stringFromRange:replaceRange actualRange:&actual];
-                    if ([preceding isEqualToString:wrongWithSpace]) {
-                        [sender insertText:[suggestion stringByAppendingString:@" "] replacementRange:replaceRange];
-                        return YES;
-                    }
-                }
+        if (keyCode == KEY_TAB && !hasBufferedText && _pendingGrammarSuggestion != nil &&
+            engine.activeScene != PlumeInputSceneCode) {
+            if ([self tryApplyPendingGrammarSuggestionWithClient:sender]) {
+                return YES;
             }
         }
         if (hasBufferedText) {
@@ -888,11 +887,14 @@ static BOOL ShouldCommitWordWithSpace(void) {
         }
 
         [self ensureCandidatesUpToDate];
+        NSInteger pressedNumber = characters.integerValue;
+        BOOL isCodeScene = (engine.activeScene == PlumeInputSceneCode);
+        NSString *firstCleanCand = _candidates.count > 0 ? [ConversionEngine stripCandidateAnnotation:_candidates.firstObject] : nil;
         BOOL allowDigitSelect = isCandidatesVisible && _candidates.count > 0 &&
                                 (_hasNavigatedCandidates || [bufferedText hasPrefix:@"?"] ||
-                                 (bufferedText.length >= 2 && ![_candidates.firstObject isEqualToString:bufferedText]));
+                                 (!isCodeScene && bufferedText.length >= 2 &&
+                                  (pressedNumber >= 2 || (firstCleanCand && ![firstCleanCand isEqualToString:bufferedText]))));
         if (allowDigitSelect) {
-            NSInteger pressedNumber = characters.integerValue;
             NSInteger pageSize = 9;
             if (pressedNumber >= 1 && pressedNumber <= pageSize) {
                 NSString *candidate = nil;
@@ -1078,8 +1080,11 @@ static BOOL ShouldCommitWordWithSpace(void) {
     _pendingGrammarSuggestion = [engine grammarSuggestionForSentenceTokens:_recentWords];
     [self reset];
     _swallowNextSpaceAfterPunctuation = insertedTrailingSpace;
-    if ([sentenceEndings containsObject:punctuation] && !preserveAbbreviationContext)
+    if ([sentenceEndings containsObject:punctuation] && !preserveAbbreviationContext) {
         [self resetContext];
+    } else if (_pendingGrammarSuggestion != nil) {
+        [self refreshCandidateWindow];
+    }
 }
 
 - (BOOL)deleteBackward:(id)sender {
@@ -1093,6 +1098,7 @@ static BOOL ShouldCommitWordWithSpace(void) {
         [self setComposedBuffer:convertedString];
         [self setOriginalBuffer:convertedString];
         _candidatesSnapshotInput = nil;
+        _hasNavigatedCandidates = NO;
 
         [self showPreeditString:convertedString];
 
@@ -1291,7 +1297,45 @@ static BOOL ShouldCommitWordWithSpace(void) {
     _insertionIndex = [self originalBuffer].length;
 }
 
+- (BOOL)tryApplyPendingGrammarSuggestionWithClient:(id)sender {
+    if (!_pendingGrammarSuggestion)
+        return NO;
+    NSString *wrong = _pendingGrammarSuggestion[@"wrong"];
+    NSString *suggestion = _pendingGrammarSuggestion[@"suggestion"];
+    _pendingGrammarSuggestion = nil;
+    id targetClient = sender ?: _currentClient ?: [self client];
+    if (wrong.length > 0 && suggestion.length > 0 &&
+        [targetClient respondsToSelector:@selector(selectedRange)] &&
+        [targetClient respondsToSelector:@selector(stringFromRange:actualRange:)] &&
+        [targetClient respondsToSelector:@selector(insertText:replacementRange:)]) {
+        NSRange sel = [targetClient selectedRange];
+        if (sel.location != NSNotFound && sel.length == 0) {
+            NSArray<NSString *> *suffixes = @[ @" ", @"" ];
+            for (NSString *suffix in suffixes) {
+                NSString *candidateWrong = [wrong stringByAppendingString:suffix];
+                NSUInteger len = candidateWrong.length;
+                if (sel.location >= len) {
+                    NSRange replaceRange = NSMakeRange(sel.location - len, len);
+                    NSRange actual = NSMakeRange(0, 0);
+                    NSString *preceding = [targetClient stringFromRange:replaceRange actualRange:&actual];
+                    if ([preceding isEqualToString:candidateWrong]) {
+                        [targetClient insertText:[suggestion stringByAppendingString:suffix] replacementRange:replaceRange];
+                        return YES;
+                    }
+                }
+            }
+        }
+    }
+    return NO;
+}
+
 - (void)candidateSelected:(NSAttributedString *)candidateString {
+    if ([candidateString.string hasPrefix:@"Tab ⇥ "] && _pendingGrammarSuggestion != nil) {
+        if ([self tryApplyPendingGrammarSuggestionWithClient:_currentClient]) {
+            [self reset];
+            return;
+        }
+    }
     NSString *cleanCandidate = [ConversionEngine stripCandidateAnnotation:candidateString.string];
     [self setComposedBuffer:cleanCandidate];
     BOOL addSpace = ShouldCommitWordWithSpace();
@@ -1307,7 +1351,7 @@ static BOOL ShouldCommitWordWithSpace(void) {
         return;
     NSString *layoutPref = [preference stringForKey:@"keyboardLayout"] ?: @"us";
     NSString *layoutIdentifier = KeyboardLayoutIdentifierMap()[layoutPref];
-    if (layoutIdentifier) {
+    if ([sender respondsToSelector:@selector(overrideKeyboardWithKeyboardNamed:)]) {
         [sender overrideKeyboardWithKeyboardNamed:layoutIdentifier];
     }
 }
@@ -1380,8 +1424,8 @@ static NSPanel *sOnboardingPanel = nil;
         if (!screen)
             return;
         NSRect visible = screen.visibleFrame;
-        CGFloat width = 390;
-        CGFloat height = 104;
+        CGFloat width = 410;
+        CGFloat height = 114;
         NSRect frame = NSMakeRect(NSMaxX(visible) - width - 18, NSMaxY(visible) - height - 18, width, height);
 
         NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame
@@ -1403,12 +1447,12 @@ static NSPanel *sOnboardingPanel = nil;
 
         NSTextField *title = [NSTextField labelWithString:@"Plume Française — Astuces / Quick Tips"];
         title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
-        title.frame = NSMakeRect(14, 74, width - 50, 18);
+        title.frame = NSMakeRect(14, 84, width - 50, 18);
 
-        NSTextField *body = [NSTextField wrappingLabelWithString:@"Space: accents & auto-fix  •  Return: raw text / newline\n↑↓ then 1–9: select candidate  •  ?word: offline lookup"];
+        NSTextField *body = [NSTextField wrappingLabelWithString:@"Espace/Space : accents & fix  •  Entrée/Return : brut\n↑↓ / 1–9 : choisir  •  Tab : grammaire  •  ⌫ : annuler  •  ?mot"];
         body.font = [NSFont systemFontOfSize:11.5];
         body.textColor = [NSColor secondaryLabelColor];
-        body.frame = NSMakeRect(14, 36, width - 28, 34);
+        body.frame = NSMakeRect(14, 38, width - 28, 40);
 
         NSButton *prefsBtn = [NSButton buttonWithTitle:@"Préférences / Preferences"
                                                 target:self
@@ -1420,7 +1464,7 @@ static NSPanel *sOnboardingPanel = nil;
         NSButton *closeBtn = [NSButton buttonWithTitle:@"×" target:self action:@selector(dismissOnboardingBanner)];
         closeBtn.bordered = NO;
         closeBtn.font = [NSFont systemFontOfSize:15 weight:NSFontWeightMedium];
-        closeBtn.frame = NSMakeRect(width - 30, 72, 22, 22);
+        closeBtn.frame = NSMakeRect(width - 30, 82, 22, 22);
 
         [bg addSubview:title];
         [bg addSubview:body];
@@ -1430,7 +1474,7 @@ static NSPanel *sOnboardingPanel = nil;
         [panel orderFrontRegardless];
         sOnboardingPanel = panel;
 
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (sOnboardingPanel == panel) {
                 [self dismissOnboardingBanner];
             }

@@ -23,6 +23,8 @@ const I18N = {
     usageSpace: "<strong>Espace</strong> — complète automatiquement les accents, élisions et accords reconnus (sans déformer les mots inconnus ou anglais), ou valide le candidat choisi.",
     usageReturn: "<strong>Retour</strong> — insère le texte exactement tel qu'il a été tapé et laisse la touche Retour agir normalement (sauf si vous avez sélectionné un candidat aux flèches ou une recherche <code>?mot</code>).",
     usageArrows: "<strong>&uarr; / &darr;</strong> et <strong>1&ndash;9</strong> — parcourir les candidats aux flèches puis valider au clavier.",
+    usageTab: "<strong>Tab</strong> — accepter une suggestion grammaticale (<code>Tab ⇥ ...</code>) lorsqu'elle apparaît.",
+    usageUndo: "<strong>Retour arrière (⌫)</strong> — annule la dernière correction automatique en une touche (protège le mot après 2 annulations).",
     usageEsc: "<strong>Échap</strong> — annuler uniquement la composition en cours.",
     usagePunct: "Taper <code>;</code>, <code>:</code>, <code>!</code> ou <code>?</code> après un mot français applique automatiquement l'espacement typographique français (sans couper les URL ni le code).",
     usageLookup: "<strong>Recherche hors-ligne <code>?mot</code></strong> — tapez <code>?deadline</code>, <code>?yuyue</code> ou <code>?预约</code> pour trouver l'expression française correspondante 100&nbsp;% localement, sans réseau.",
@@ -59,8 +61,54 @@ const I18N = {
     resetLearningBtn: "Réinitialiser l'apprentissage",
     resetConfirm: "Réinitialiser tout l’historique d’apprentissage ?",
     resetDone: "Apprentissage réinitialisé.",
+    profileTitle: "Profil linguistique & Contrôle",
+    profileIntro: "Adaptez Plume Française à votre profil, mettez l'assistance en pause ou gérez vos mots protégés (Ne jamais corriger).",
+    pauseTitle: "Mettre l'assistance en pause",
+    pauseDesc: "Laisse passer toutes les frappes brutes sans conversion ni suggestion.",
+    nativeLangLabel: "Langue maternelle",
+    nativeZh: "Chinois (Mandarin)",
+    nativeEn: "Anglais",
+    nativeOther: "Autre",
+    levelLabel: "Niveau",
+    regionLabel: "Variante",
+    regionCH: "Suisse romande",
+    regionFR: "France",
+    regionCA: "Québec",
+    regionBE: "Belgique",
+    domainLabel: "Domaine",
+    domainGeneral: "Général",
+    domainTech: "Tech / Code",
+    domainAcademic: "Académique",
+    domainBusiness: "Travail / Business",
+    styleLabel: "Style",
+    styleNatural: "Naturel",
+    styleFormal: "Formel",
+    styleCasual: "Familier",
+    supTitle: "Mots protégés (Ne jamais corriger)",
+    supRawLabel: "Mot brut",
+    supTargetLabel: "Correction bloquée (optionnel)",
+    supProtectBtn: "Protéger",
+    supRawCol: "Mot brut",
+    supTargetCol: "Correction bloquée",
+    supEmpty: "Aucun mot protégé pour le moment.",
+    supSaved: "Mot protégé enregistré.",
+    supDeleted: "Règle de protection supprimée.",
+    wcTitle: "Journal des mots difficiles (Wordcloud)",
+    wcIntro: "Enregistre uniquement les paires de mots corrigés (jamais vos phrases complètes) pour révision ou export local vers Wordcloud.",
+    wcToggleTitle: "Activer le journal local des mots corrigés",
+    wcToggleDesc: "Stocké localement sur ce Mac, exportable en CSV/JSON.",
+    wcExportBtn: "Exporter CSV",
+    wcClearBtn: "Effacer le journal",
+    wcClearConfirm: "Effacer tout le journal des mots difficiles ?",
+    wcClearDone: "Journal effacé.",
+    wcCount: (n) => `${n} entrée(s)`,
+    wcColRaw: "Saisie",
+    wcColCorrected: "Correction",
+    wcColType: "Type",
+    wcColCount: "Fois",
+    wcEmpty: "Aucun mot enregistré pour le moment.",
     updatesTitle: "Mises à jour",
-    updatesIntro: "Plume Française ne contacte jamais le réseau de lui-même. Vérifier interroge GitHub pour la dernière version, rien d'autre.",
+    updatesIntro: "Plume Française ne contacte jamais le réseau de lui-même. Le bouton ci-dessous interroge GitHub pour vérifier la dernière version, rien d'autre.",
     checkUpdateBtn: "Vérifier les mises à jour",
     checkingUpdate: "Vérification…",
     upToDate: (v) => `Vous êtes à jour (${v}).`,
@@ -81,6 +129,8 @@ const I18N = {
     usageSpace: "<strong>Space</strong> — automatically restores recognized French accents, elisions, and agreements (leaving English and unknown words untouched), or commits the selected candidate.",
     usageReturn: "<strong>Return</strong> — inserts raw text and passes Return through for newlines/sending (unless you navigated candidates with arrow keys or confirmed a <code>?word</code> lookup).",
     usageArrows: "<strong>&uarr; / &darr;</strong> and <strong>1&ndash;9</strong> — navigate candidates with arrow keys, then confirm.",
+    usageTab: "<strong>Tab</strong> — accept a grammar suggestion (<code>Tab ⇥ ...</code>) when shown.",
+    usageUndo: "<strong>Backspace (⌫)</strong> — atomically undo the last auto-correction (protects the word after 2 reverts).",
     usageEsc: "<strong>Esc</strong> — cancel only the current composition.",
     usagePunct: "Typing <code>;</code>, <code>:</code>, <code>!</code>, or <code>?</code> after a French word applies French typographic spacing automatically (without breaking URLs or code).",
     usageLookup: "<strong>Offline <code>?word</code> lookup</strong> — type <code>?deadline</code>, <code>?yuyue</code>, or <code>?预约</code> to find the French expression 100% locally with zero network requests.",
@@ -117,8 +167,54 @@ const I18N = {
     resetLearningBtn: "Reset learned selections",
     resetConfirm: "Reset all learned word selections?",
     resetDone: "Learned selections reset.",
+    profileTitle: "Language Profile & Control",
+    profileIntro: "Tailor Plume Française to your profile, pause assistance, or manage protected words (Never-Correct).",
+    pauseTitle: "Pause assistance",
+    pauseDesc: "Pass all raw keystrokes through without conversion or suggestions.",
+    nativeLangLabel: "Native language",
+    nativeZh: "Chinese (Mandarin)",
+    nativeEn: "English",
+    nativeOther: "Other",
+    levelLabel: "French level",
+    regionLabel: "Regional variant",
+    regionCH: "Swiss Romandy",
+    regionFR: "France",
+    regionCA: "Quebec",
+    regionBE: "Belgium",
+    domainLabel: "Domain",
+    domainGeneral: "General",
+    domainTech: "Tech / Code",
+    domainAcademic: "Academic",
+    domainBusiness: "Work / Business",
+    styleLabel: "Style",
+    styleNatural: "Natural",
+    styleFormal: "Formal",
+    styleCasual: "Casual",
+    supTitle: "Protected Words (Never-Correct)",
+    supRawLabel: "Raw input",
+    supTargetLabel: "Blocked correction (optional)",
+    supProtectBtn: "Protect",
+    supRawCol: "Raw input",
+    supTargetCol: "Blocked correction",
+    supEmpty: "No protected words yet.",
+    supSaved: "Protected word saved.",
+    supDeleted: "Protection rule removed.",
+    wcTitle: "Difficult Words Ledger (Wordcloud)",
+    wcIntro: "Records only corrected word pairs (never full sentences) for review or local export to Wordcloud.",
+    wcToggleTitle: "Enable local corrected-word ledger",
+    wcToggleDesc: "Stored locally on this Mac, exportable as CSV/JSON.",
+    wcExportBtn: "Export CSV",
+    wcClearBtn: "Clear ledger",
+    wcClearConfirm: "Clear the entire difficult words ledger?",
+    wcClearDone: "Ledger cleared.",
+    wcCount: (n) => (n === 1 ? "1 entry" : `${n} entries`),
+    wcColRaw: "Typed",
+    wcColCorrected: "Correction",
+    wcColType: "Type",
+    wcColCount: "Count",
+    wcEmpty: "No difficult words recorded yet.",
     updatesTitle: "Updates",
-    updatesIntro: "Plume Française never makes background network requests. Clicking Check queries GitHub for the latest release only.",
+    updatesIntro: "Plume Française never makes background network requests. The button below queries GitHub for the latest release only.",
     checkUpdateBtn: "Check for updates",
     checkingUpdate: "Checking…",
     upToDate: (v) => `You are up to date (${v}).`,
@@ -151,14 +247,23 @@ function applyLanguage(lang) {
     if (dict[key]) el.innerHTML = dict[key];
   }
   for (const btn of langButtons) {
-    btn.classList.toggle("active", btn.getAttribute("data-lang") === currentLang);
+    const isActive = btn.getAttribute("data-lang") === currentLang;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-pressed", String(isActive));
   }
+  const subTable = document.getElementById("substitutionsTable");
+  if (subTable) subTable.setAttribute("aria-label", dict.subTitle);
+  const supTable = document.getElementById("suppressionsTable");
+  if (supTable) supTable.setAttribute("aria-label", dict.supTitle);
+  const ledTable = document.getElementById("ledgerTable");
+  if (ledTable) ledTable.setAttribute("aria-label", dict.wcTitle);
 }
 
 for (const btn of langButtons) {
   btn.addEventListener("click", () => {
     applyLanguage(btn.getAttribute("data-lang"));
     loadSubstitutions().catch(() => {});
+    loadPhase2And3State(false).catch(() => {});
   });
 }
 
@@ -347,17 +452,29 @@ const suppressionsEmptyEl = document.getElementById("suppressionsEmpty");
 const learningLedgerEnabledEl = document.getElementById("learningLedgerEnabled");
 const clearLedgerButtonEl = document.getElementById("clearLedgerButton");
 const ledgerStatusEl = document.getElementById("ledgerStatus");
+const ledgerBodyEl = document.getElementById("ledgerBody");
+const ledgerEmptyEl = document.getElementById("ledgerEmpty");
 
-async function loadPhase2And3State() {
+async function loadPhase2And3State(includePreference = true) {
   try {
-    const [pref, profile, sup, ledger] = await Promise.all([
-      requestJSON("/preference"),
+    const requests = [
       requestJSON("/profile"),
       requestJSON("/suppressions"),
       requestJSON("/wordcloud/ledger"),
-    ]);
-    if (assistivePausedEl) assistivePausedEl.checked = Boolean(pref.assistivePaused);
-    if (learningLedgerEnabledEl) learningLedgerEnabledEl.checked = pref.learningLedgerEnabled !== false;
+    ];
+    if (includePreference) {
+      requests.unshift(requestJSON("/preference"));
+    }
+    const results = await Promise.all(requests);
+    const pref = includePreference ? results[0] : null;
+    const profile = includePreference ? results[1] : results[0];
+    const sup = includePreference ? results[2] : results[1];
+    const ledger = includePreference ? results[3] : results[2];
+
+    if (pref) {
+      if (assistivePausedEl) assistivePausedEl.checked = Boolean(pref.assistivePaused);
+      if (learningLedgerEnabledEl) learningLedgerEnabledEl.checked = pref.learningLedgerEnabled !== false;
+    }
     if (profileNativeLangEl && profile.nativeLanguage) profileNativeLangEl.value = profile.nativeLanguage;
     if (profileFrenchLevelEl && profile.frenchLevel) profileFrenchLevelEl.value = profile.frenchLevel;
     if (profileRegionEl && profile.region) profileRegionEl.value = profile.region;
@@ -384,8 +501,8 @@ async function loadPhase2And3State() {
           btn.disabled = true;
           try {
             await requestJSON(`/suppressions/${encodeURIComponent(item.raw)}`, { method: "DELETE" });
-            setStatus(I18N[currentLang]?.deletedSub || "Suppression rule removed.");
-            await loadPhase2And3State();
+            setStatus(I18N[currentLang]?.supDeleted || "Protection rule removed.");
+            await loadPhase2And3State(false);
           } catch (error) {
             setStatus(error.message);
           } finally {
@@ -398,7 +515,26 @@ async function loadPhase2And3State() {
       }
     }
     if (ledgerStatusEl) {
-      ledgerStatusEl.textContent = `${ledger.count || 0} entrée(s)`;
+      const count = ledger.count || 0;
+      ledgerStatusEl.textContent = I18N[currentLang]?.wcCount ? I18N[currentLang].wcCount(count) : `${count}`;
+    }
+    if (ledgerBodyEl && ledgerEmptyEl) {
+      const entries = (ledger.items || []).slice(0, 30);
+      ledgerBodyEl.replaceChildren();
+      ledgerEmptyEl.hidden = entries.length > 0;
+      for (const entry of entries) {
+        const tr = document.createElement("tr");
+        const tdRaw = document.createElement("td");
+        const tdCorr = document.createElement("td");
+        const tdType = document.createElement("td");
+        const tdCount = document.createElement("td");
+        tdRaw.textContent = entry.raw || "";
+        tdCorr.textContent = entry.corrected || "";
+        tdType.textContent = entry.errorType || "";
+        tdCount.textContent = String(entry.count || 1);
+        tr.append(tdRaw, tdCorr, tdType, tdCount);
+        ledgerBodyEl.append(tr);
+      }
     }
   } catch (error) {
     setStatus(error.message);
@@ -436,8 +572,8 @@ if (suppressionFormEl) {
       });
       if (suppressionRawEl) suppressionRawEl.value = "";
       if (suppressionTargetEl) suppressionTargetEl.value = "";
-      setStatus(I18N[currentLang]?.savedSub || "Enregistré.");
-      await loadPhase2And3State();
+      setStatus(I18N[currentLang]?.supSaved || "Protected word saved.");
+      await loadPhase2And3State(false);
     } catch (error) {
       setStatus(error.message);
     }
@@ -468,7 +604,7 @@ if (learningLedgerEnabledEl) {
         body: JSON.stringify({ learningLedgerEnabled: learningLedgerEnabledEl.checked }),
       });
       setStatus(I18N[currentLang]?.savedPref || "Enregistré.");
-      await loadPhase2And3State();
+      await loadPhase2And3State(false);
     } catch (error) {
       learningLedgerEnabledEl.checked = prev;
       setStatus(error.message);
@@ -482,14 +618,14 @@ if (profileDomainEl) profileDomainEl.addEventListener("change", saveProfile);
 if (profileStyleEl) profileStyleEl.addEventListener("change", saveProfile);
 if (clearLedgerButtonEl) {
   clearLedgerButtonEl.addEventListener("click", async () => {
-    if (!window.confirm(I18N[currentLang]?.resetConfirm || "Effacer le journal des mots corrigés ?")) {
+    if (!window.confirm(I18N[currentLang]?.wcClearConfirm || "Effacer le journal des mots difficiles ?")) {
       return;
     }
     clearLedgerButtonEl.disabled = true;
     try {
       await requestJSON("/wordcloud/ledger", { method: "DELETE" });
-      setStatus(I18N[currentLang]?.resetDone || "Journal effacé.");
-      await loadPhase2And3State();
+      setStatus(I18N[currentLang]?.wcClearDone || "Journal effacé.");
+      await loadPhase2And3State(false);
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -498,4 +634,4 @@ if (clearLedgerButtonEl) {
   });
 }
 
-loadPhase2And3State();
+loadPhase2And3State(true);

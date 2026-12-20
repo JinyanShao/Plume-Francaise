@@ -107,6 +107,7 @@ section p {
 }
 
 .toggle input {
+  flex-shrink: 0;
   width: 20px;
   height: 20px;
   margin-top: 2px;
@@ -133,26 +134,43 @@ section p {
 
 .profile-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
   gap: 12px;
   margin-top: 16px;
+}
+
+.sub-heading {
+  margin: 24px 0 0;
+  font-size: 16px;
+  font-weight: 700;
 }
 
 .button-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 10px 16px;
+  height: 38px;
+  padding: 0 14px;
   background: #315fbd;
   color: #fff;
   text-decoration: none;
   border-radius: 6px;
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .button-link:hover {
   background: #274f9e;
+}
+
+.button-danger {
+  color: #9b1c31;
+  background: #fff0f3;
+  border: 1px solid #f5ccd4;
+}
+
+.button-danger:hover {
+  background: #ffe1e7;
 }
 
 :focus-visible {
@@ -274,7 +292,7 @@ tr:last-child td {
   font-size: 13px;
 }
 
-.update-row a {
+.update-row a:not(.button-link) {
   color: #315fbd;
 }
 
@@ -311,5 +329,33 @@ tr:last-child td {
 
   .substitution-form {
     grid-template-columns: 1fr;
+  }
+
+  table {
+    table-layout: fixed;
+  }
+
+  th,
+  td {
+    padding: 10px 8px;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+  }
+
+  td:last-child,
+  th:last-child {
+    width: 92px;
+  }
+
+  #ledgerTable td:last-child,
+  #ledgerTable th:last-child {
+    width: 56px;
+  }
+
+  button,
+  .button-link {
+    min-height: 38px;
+    height: auto;
+    padding: 8px 12px;
   }
 }

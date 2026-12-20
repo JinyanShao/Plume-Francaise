@@ -77,12 +77,14 @@ et uniquement lorsque vous cliquez sur ce bouton.
 
 Pour installer une nouvelle version : quittez les applications dans lesquelles
 la méthode de saisie est active, remplacez l’ancienne application dans
-`~/Library/Input Methods`, puis reconnectez-vous à votre compte macOS.
+`/Library/Input Methods` (si installé via `.pkg`) ou `~/Library/Input Methods`
+(si installé manuellement via `.zip`), puis reconnectez-vous à votre compte macOS.
 
 ## Désinstallation
 
 Retirez d’abord la source d’entrée dans les Réglages Système, puis placez
-`~/Library/Input Methods/Plume-Francaise.app` dans la Corbeille.
+`/Library/Input Methods/Plume-Francaise.app` (ou `~/Library/Input Methods/Plume-Francaise.app`
+selon votre mode d’installation) dans la Corbeille.
 Les substitutions personnelles se trouvent dans :
 
 ```text
