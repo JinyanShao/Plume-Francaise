@@ -332,3 +332,94 @@ resetLearningButton.addEventListener("click", async () => {
 Promise.all([loadPreference(), loadSubstitutions()]).catch((error) => {
   setStatus(error.message);
 });
+
+const assistivePausedEl = document.getElementById("assistivePaused");
+const profileNativeLangEl = document.getElementById("profileNativeLang");
+const profileFrenchLevelEl = document.getElementById("profileFrenchLevel");
+const profileRegionEl = document.getElementById("profileRegion");
+const suppressionsBodyEl = document.getElementById("suppressionsBody");
+const suppressionsEmptyEl = document.getElementById("suppressionsEmpty");
+const learningLedgerEnabledEl = document.getElementById("learningLedgerEnabled");
+const clearLedgerButtonEl = document.getElementById("clearLedgerButton");
+const ledgerStatusEl = document.getElementById("ledgerStatus");
+
+async function loadPhase2And3State() {
+  try {
+    const [pref, profile, sup, ledger] = await Promise.all([
+      requestJSON("/preference"),
+      requestJSON("/profile"),
+      requestJSON("/suppressions"),
+      requestJSON("/wordcloud/ledger"),
+    ]);
+    if (assistivePausedEl) assistivePausedEl.checked = Boolean(pref.assistivePaused);
+    if (learningLedgerEnabledEl) learningLedgerEnabledEl.checked = pref.learningLedgerEnabled !== false;
+    if (profileNativeLangEl && profile.nativeLanguage) profileNativeLangEl.value = profile.nativeLanguage;
+    if (profileFrenchLevelEl && profile.frenchLevel) profileFrenchLevelEl.value = profile.frenchLevel;
+    if (profileRegionEl && profile.region) profileRegionEl.value = profile.region;
+
+    if (suppressionsBodyEl && suppressionsEmptyEl) {
+      const items = sup.items || [];
+      suppressionsBodyEl.replaceChildren();
+      suppressionsEmptyEl.hidden = items.length > 0;
+      for (const item of items) {
+        const tr = document.createElement("tr");
+        const tdRaw = document.createElement("td");
+        const tdAct = document.createElement("td");
+        const btn = document.createElement("button");
+        tdRaw.textContent = item.raw;
+        btn.type = "button";
+        btn.className = "icon-button";
+        btn.textContent = "Supprimer";
+        btn.addEventListener("click", async () => {
+          await requestJSON(`/suppressions/${encodeURIComponent(item.raw)}`, { method: "DELETE" });
+          await loadPhase2And3State();
+        });
+        tdAct.append(btn);
+        tr.append(tdRaw, tdAct);
+        suppressionsBodyEl.append(tr);
+      }
+    }
+    if (ledgerStatusEl) {
+      ledgerStatusEl.textContent = `${ledger.count || 0} entrée(s)`;
+    }
+  } catch (_) {}
+}
+
+async function saveProfile() {
+  await requestJSON("/profile", {
+    method: "POST",
+    body: JSON.stringify({
+      nativeLanguage: profileNativeLangEl?.value || "zh-CN",
+      frenchLevel: profileFrenchLevelEl?.value || "B1",
+      region: profileRegionEl?.value || "ch-romand",
+    }),
+  });
+}
+
+if (assistivePausedEl) {
+  assistivePausedEl.addEventListener("change", async () => {
+    await requestJSON("/preference", {
+      method: "POST",
+      body: JSON.stringify({ assistivePaused: assistivePausedEl.checked }),
+    });
+  });
+}
+if (learningLedgerEnabledEl) {
+  learningLedgerEnabledEl.addEventListener("change", async () => {
+    await requestJSON("/preference", {
+      method: "POST",
+      body: JSON.stringify({ learningLedgerEnabled: learningLedgerEnabledEl.checked }),
+    });
+  });
+}
+if (profileNativeLangEl) profileNativeLangEl.addEventListener("change", saveProfile);
+if (profileFrenchLevelEl) profileFrenchLevelEl.addEventListener("change", saveProfile);
+if (profileRegionEl) profileRegionEl.addEventListener("change", saveProfile);
+if (clearLedgerButtonEl) {
+  clearLedgerButtonEl.addEventListener("click", async () => {
+    await requestJSON("/wordcloud/ledger", { method: "DELETE" });
+    await loadPhase2And3State();
+  });
+}
+
+loadPhase2And3State();

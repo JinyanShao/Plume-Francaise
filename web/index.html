@@ -125,6 +125,69 @@
       </div>
     </section>
 
+    <section aria-labelledby="profile-title">
+      <div>
+        <h2 id="profile-title">Profil linguistique &amp; Contrôle</h2>
+        <p>Adaptez Plume Française à votre profil, mettez l'assistance en pause ou gérez vos mots protégés (Ne jamais corriger).</p>
+      </div>
+      <label class="toggle-row">
+        <input type="checkbox" id="assistivePaused">
+        <span>Mettre l'assistance en pause (frappe brute directe)</span>
+      </label>
+      <div class="substitution-form">
+        <label>
+          <span>Langue maternelle</span>
+          <select id="profileNativeLang">
+            <option value="zh-CN">Chinois (Mandarin)</option>
+            <option value="en">Anglais</option>
+            <option value="other">Autre</option>
+          </select>
+        </label>
+        <label>
+          <span>Niveau</span>
+          <select id="profileFrenchLevel">
+            <option value="A1">A1</option>
+            <option value="A2">A2</option>
+            <option value="B1">B1</option>
+            <option value="B2">B2</option>
+            <option value="C1">C1</option>
+          </select>
+        </label>
+        <label>
+          <span>Variante</span>
+          <select id="profileRegion">
+            <option value="ch-romand">Suisse romande</option>
+            <option value="fr">France</option>
+            <option value="ca-qc">Québec</option>
+            <option value="be">Belgique</option>
+          </select>
+        </label>
+      </div>
+      <div>
+        <h3>Mots protégés (Ne jamais corriger)</h3>
+        <table>
+          <tbody id="suppressionsBody"></tbody>
+        </table>
+        <p id="suppressionsEmpty" class="empty">Aucun mot protégé pour le moment.</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="wordcloud-title">
+      <div>
+        <h2 id="wordcloud-title">Journal des mots difficiles (Wordcloud)</h2>
+        <p>Enregistre uniquement les paires de mots corrigés (jamais vos phrases complètes) pour révision ou export local vers Wordcloud.</p>
+      </div>
+      <label class="toggle-row">
+        <input type="checkbox" id="learningLedgerEnabled" checked>
+        <span>Activer le journal local des mots corrigés</span>
+      </label>
+      <div class="update-row">
+        <a href="/wordcloud/export?format=csv" download="plume_error_ledger.csv"><button type="button">Exporter CSV</button></a>
+        <button id="clearLedgerButton" type="button">Effacer le journal</button>
+        <span id="ledgerStatus"></span>
+      </div>
+    </section>
+
     <section aria-labelledby="updates-title">
       <div>
         <h2 id="updates-title" data-i18n="updatesTitle">Mises à jour</h2>
