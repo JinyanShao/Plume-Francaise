@@ -13,6 +13,8 @@ NSString *COMMIT_WORD_WITH_SPACE_KEY = @"commitWordWithSpace";
 NSString *GENDER_AGREEMENT_KEY = @"genderAgreement";
 NSString *KEYBOARD_LAYOUT_KEY = @"keyboardLayout";
 NSString *LEARNER_MODE_KEY = @"learnerMode";
+NSString *ASSISTIVE_PAUSED_KEY = @"assistivePaused";
+NSString *LEARNING_LEDGER_ENABLED_KEY = @"learningLedgerEnabled";
 
 static BOOL IsWebServerRunningUnderXCTest(void) {
     return NSClassFromString(@"XCTestCase") != nil ||
@@ -79,9 +81,13 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
 
 - (NSDictionary *)currentPreferencesPayload {
     BOOL learnerMode = [preference objectForKey:LEARNER_MODE_KEY] ? [preference boolForKey:LEARNER_MODE_KEY] : YES;
+    BOOL assistivePaused = [preference objectForKey:ASSISTIVE_PAUSED_KEY] ? [preference boolForKey:ASSISTIVE_PAUSED_KEY] : NO;
+    BOOL learningLedgerEnabled = [preference objectForKey:LEARNING_LEDGER_ENABLED_KEY] ? [preference boolForKey:LEARNING_LEDGER_ENABLED_KEY] : YES;
     return @{
         COMMIT_WORD_WITH_SPACE_KEY : @([preference boolForKey:COMMIT_WORD_WITH_SPACE_KEY]),
         LEARNER_MODE_KEY : @(learnerMode),
+        ASSISTIVE_PAUSED_KEY : @(assistivePaused),
+        LEARNING_LEDGER_ENABLED_KEY : @(learningLedgerEnabled),
         GENDER_AGREEMENT_KEY : [preference stringForKey:GENDER_AGREEMENT_KEY] ?: @"unspecified",
         KEYBOARD_LAYOUT_KEY : [preference stringForKey:KEYBOARD_LAYOUT_KEY] ?: @"us",
     };
@@ -128,6 +134,16 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                               id learnerModeVal = data[LEARNER_MODE_KEY];
                               if ([learnerModeVal isKindOfClass:NSNumber.class]) {
                                   [preference setBool:[learnerModeVal boolValue] forKey:LEARNER_MODE_KEY];
+                              }
+
+                              id pausedVal = data[ASSISTIVE_PAUSED_KEY];
+                              if ([pausedVal isKindOfClass:NSNumber.class]) {
+                                  [preference setBool:[pausedVal boolValue] forKey:ASSISTIVE_PAUSED_KEY];
+                              }
+
+                              id ledgerVal = data[LEARNING_LEDGER_ENABLED_KEY];
+                              if ([ledgerVal isKindOfClass:NSNumber.class]) {
+                                  [preference setBool:[ledgerVal boolValue] forKey:LEARNING_LEDGER_ENABLED_KEY];
                               }
 
                               NSSet *validGenders = [NSSet setWithArray:@[ @"unspecified", @"masculine", @"feminine" ]];
@@ -204,6 +220,126 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                                                                                 message:@"Untrusted origin"];
 
                           [engine resetLearnedSelections];
+                          return [GCDWebServerDataResponse responseWithJSONObject:@{@"ok" : @YES}];
+                      }];
+
+    // Phase 2: Personal Language Profile
+    [webServer addHandlerForMethod:@"GET"
+                              path:@"/profile"
+                      requestClass:[GCDWebServerRequest class]
+                      processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
+                          if (!RequestHasValidHost(request, weakSelf.port))
+                              return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
+                                                                                message:@"Invalid host"];
+                          return [GCDWebServerDataResponse responseWithJSONObject:[engine userProfile] ?: @{}];
+                      }];
+
+    [webServer addHandlerForMethod:@"POST"
+                              path:@"/profile"
+                      requestClass:[GCDWebServerDataRequest class]
+                      processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
+                          if (!RequestHasTrustedOrigin(request, weakSelf.port))
+                              return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
+                                                                                message:@"Untrusted origin"];
+                          NSDictionary *data = ((GCDWebServerDataRequest *)request).jsonObject;
+                          if ([data isKindOfClass:NSDictionary.class]) {
+                              [engine updateUserProfile:data];
+                          }
+                          return [GCDWebServerDataResponse responseWithJSONObject:[engine userProfile] ?: @{}];
+                      }];
+
+    // Phase 2: Never-Correct Suppression Rules
+    [webServer addHandlerForMethod:@"GET"
+                              path:@"/suppressions"
+                      requestClass:[GCDWebServerRequest class]
+                      processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
+                          if (!RequestHasValidHost(request, weakSelf.port))
+                              return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
+                                                                                message:@"Invalid host"];
+                          return [GCDWebServerDataResponse responseWithJSONObject:@{@"items" : [engine allSuppressionRules] ?: @[]}];
+                      }];
+
+    [webServer addHandlerForMethod:@"POST"
+                              path:@"/suppressions"
+                      requestClass:[GCDWebServerDataRequest class]
+                      processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
+                          if (!RequestHasTrustedOrigin(request, weakSelf.port))
+                              return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
+                                                                                message:@"Untrusted origin"];
+                          NSDictionary *data = ((GCDWebServerDataRequest *)request).jsonObject;
+                          NSString *raw = [data isKindOfClass:NSDictionary.class] ? data[@"raw"] : nil;
+                          NSString *target = [data isKindOfClass:NSDictionary.class] ? data[@"target"] : @"";
+                          if ([raw isKindOfClass:NSString.class] && raw.length > 0) {
+                              [engine addSuppressionForInput:raw target:([target isKindOfClass:NSString.class] ? target : @"")];
+                          }
+                          return [GCDWebServerDataResponse responseWithJSONObject:@{@"items" : [engine allSuppressionRules] ?: @[]}];
+                      }];
+
+    [webServer addHandlerForMethod:@"DELETE"
+                         pathRegex:@"/suppressions/(.+)"
+                      requestClass:[GCDWebServerRequest class]
+                      processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
+                          if (!RequestHasTrustedOrigin(request, weakSelf.port))
+                              return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
+                                                                                message:@"Untrusted origin"];
+                          NSArray *captures = [request attributeForKey:GCDWebServerRequestAttribute_RegexCaptures];
+                          NSString *raw = captures.firstObject;
+                          if (raw.length > 0) {
+                              [engine removeSuppressionForInput:raw];
+                          }
+                          return [GCDWebServerDataResponse responseWithJSONObject:@{@"items" : [engine allSuppressionRules] ?: @[]}];
+                      }];
+
+    // Phase 3: Privacy-First Read-Only Wordcloud Error Ledger API & CSV/JSON Export
+    [webServer addHandlerForMethod:@"GET"
+                              path:@"/wordcloud/ledger"
+                      requestClass:[GCDWebServerRequest class]
+                      processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
+                          if (!RequestHasValidHost(request, weakSelf.port))
+                              return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
+                                                                                message:@"Invalid host"];
+                          BOOL enabled = [preference objectForKey:LEARNING_LEDGER_ENABLED_KEY]
+                              ? [preference boolForKey:LEARNING_LEDGER_ENABLED_KEY]
+                              : YES;
+                          NSArray *items = enabled ? ([engine errorLedgerEntriesWithLimit:200] ?: @[]) : @[];
+                          return [GCDWebServerDataResponse responseWithJSONObject:@{
+                              @"source" : @"plume-francaise",
+                              @"enabled" : @(enabled),
+                              @"count" : @(items.count),
+                              @"items" : items,
+                          }];
+                      }];
+
+    [webServer addHandlerForMethod:@"GET"
+                              path:@"/wordcloud/export"
+                      requestClass:[GCDWebServerRequest class]
+                      processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
+                          if (!RequestHasValidHost(request, weakSelf.port))
+                              return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
+                                                                                message:@"Invalid host"];
+                          NSString *fmt = request.query[@"format"] ?: @"json";
+                          if ([fmt isEqualToString:@"csv"]) {
+                              NSString *csv = [engine exportErrorLedgerCSV] ?: @"";
+                              GCDWebServerDataResponse *resp = [GCDWebServerDataResponse responseWithData:[csv dataUsingEncoding:NSUTF8StringEncoding]
+                                                                                              contentType:@"text/csv; charset=utf-8"];
+                              [resp setValue:@"attachment; filename=\"plume_error_ledger.csv\"" forAdditionalHeader:@"Content-Disposition"];
+                              return resp;
+                          }
+                          NSArray *items = [engine errorLedgerEntriesWithLimit:5000] ?: @[];
+                          return [GCDWebServerDataResponse responseWithJSONObject:@{
+                              @"source" : @"plume-francaise",
+                              @"items" : items,
+                          }];
+                      }];
+
+    [webServer addHandlerForMethod:@"DELETE"
+                              path:@"/wordcloud/ledger"
+                      requestClass:[GCDWebServerRequest class]
+                      processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
+                          if (!RequestHasTrustedOrigin(request, weakSelf.port))
+                              return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
+                                                                                message:@"Untrusted origin"];
+                          [engine clearErrorLedger];
                           return [GCDWebServerDataResponse responseWithJSONObject:@{@"ok" : @YES}];
                       }];
 

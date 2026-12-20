@@ -25,6 +25,10 @@ extern NSString *const PlumeKeyboardLayoutDidChangeNotification;
     BOOL _swallowNextSpaceAfterPunctuation;
     BOOL _sawTechnicalCharInSegment;
     BOOL _inTechnicalLine;
+    NSString *_pendingUndoRawInput;
+    NSString *_pendingUndoCommittedOutput;
+    NSString *_pendingUndoCleanWord;
+    NSDictionary<NSString *, NSString *> *_pendingGrammarSuggestion;
 }
 
 + (instancetype)activeController;
@@ -38,5 +42,6 @@ extern NSString *const PlumeKeyboardLayoutDidChangeNotification;
 - (void)recordCommittedWord:(NSString *)word;
 - (void)resetContext;
 - (void)applyKeyboardLayoutForClient:(id)sender;
+- (NSDictionary<NSString *, NSString *> *)pendingGrammarSuggestion;
 
 @end

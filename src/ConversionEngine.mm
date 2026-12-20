@@ -1227,6 +1227,20 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
                                @"normalized_input TEXT NOT NULL, word TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, "
                                @"PRIMARY KEY (normalized_input, word))"])
             NSLog(@"[PlumeFrancaise] Failed to create word_selections table: %@", db.lastError);
+        if (![db executeUpdate:@"CREATE TABLE IF NOT EXISTS suppression_rules ("
+                               @"raw_normalized TEXT PRIMARY KEY, suppressed_target TEXT NOT NULL DEFAULT '', "
+                               @"revert_count INTEGER NOT NULL DEFAULT 1, active INTEGER NOT NULL DEFAULT 1, "
+                               @"created_at INTEGER NOT NULL DEFAULT 0)"])
+            NSLog(@"[PlumeFrancaise] Failed to create suppression_rules table: %@", db.lastError);
+        if (![db executeUpdate:@"CREATE TABLE IF NOT EXISTS user_profile ("
+                               @"key TEXT PRIMARY KEY, value TEXT NOT NULL)"])
+            NSLog(@"[PlumeFrancaise] Failed to create user_profile table: %@", db.lastError);
+        if (![db executeUpdate:@"CREATE TABLE IF NOT EXISTS error_ledger ("
+                               @"id INTEGER PRIMARY KEY AUTOINCREMENT, raw_input TEXT NOT NULL, "
+                               @"corrected_word TEXT NOT NULL, error_type TEXT NOT NULL, "
+                               @"count INTEGER NOT NULL DEFAULT 1, last_seen_at INTEGER NOT NULL DEFAULT 0, "
+                               @"UNIQUE(raw_input, corrected_word, error_type))"])
+            NSLog(@"[PlumeFrancaise] Failed to create error_ledger table: %@", db.lastError);
     }];
 }
 
@@ -2995,19 +3009,33 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         }
     }
 
-    BOOL highConfidenceAutoCommit = (substitution != nil) ||
-                                    (learnedSelections.count > 0) ||
-                                    (shorthandExpansion != nil) ||
-                                    (exactContextPredictions.count > 0) ||
-                                    (grammarPromotedForms.count > 0) ||
-                                    (hasPositiveFrequencyExactMatch && !suppressAutoExactForCodeCollision && !suppressAutoExactForHomophone) ||
-                                    elisionLeadsPrefixMatches ||
-                                    elisionBeatsRareExactMatch ||
-                                    (hasActiveVerbContext && !hasExactMatch && conjugations.count > 0) ||
-                                    (prefixContextPredictions.count == 1 && originalInput.length >= 4 && prefixMatches.count < 3) ||
-                                    (highConfidenceCorrection && !hasExactMatch && prefixMatches.count == 0 && !elided);
+    BOOL inputSuppressed = [self isInputSuppressed:originalInput];
+    BOOL codeSceneSafety = (self.activeScene == PlumeInputSceneCode && !userTypedExplicitAccent && !hasPositiveFrenchContext);
+
+    BOOL highConfidenceAutoCommit = !inputSuppressed && !codeSceneSafety &&
+                                    ((substitution != nil) ||
+                                     (learnedSelections.count > 0) ||
+                                     (shorthandExpansion != nil) ||
+                                     (exactContextPredictions.count > 0) ||
+                                     (grammarPromotedForms.count > 0) ||
+                                     (hasPositiveFrequencyExactMatch && !suppressAutoExactForCodeCollision && !suppressAutoExactForHomophone) ||
+                                     elisionLeadsPrefixMatches ||
+                                     elisionBeatsRareExactMatch ||
+                                     (hasActiveVerbContext && !hasExactMatch && conjugations.count > 0) ||
+                                     (prefixContextPredictions.count == 1 && originalInput.length >= 4 && prefixMatches.count < 3) ||
+                                     (highConfidenceCorrection && !hasExactMatch && prefixMatches.count == 0 && !elided));
     if (autoCommitDefault)
         *autoCommitDefault = highConfidenceAutoCommit;
+
+    if (inputSuppressed) {
+        NSArray *suppressedGroups = @[
+            @[ originalInput ],
+            exactMatches,
+            prefixMatches,
+            corrections,
+        ];
+        return [self mergeFrenchCandidateGroups:suppressedGroups maxResults:50];
+    }
 
     BOOL phoneticLeadsPrefix = (phoneticPrefixRescues.count > 0 && originalInput.length >= 3);
     BOOL shortPrefixInterleave = (phoneticPrefixRescues.count > 0 && originalInput.length == 2);
@@ -3665,6 +3693,365 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         }
     }
     return annotated;
+}
+
+#pragma mark - Phase 2: Scene Awareness, Suppression Rules & Personal Language Profile
+
++ (PlumeInputScene)sceneForBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0)
+        return PlumeInputSceneGeneral;
+    NSString *bid = [bundleIdentifier lowercaseString];
+    if ([bid containsString:@"vscode"] || [bid containsString:@"terminal"] ||
+        [bid containsString:@"iterm"] || [bid containsString:@"warp"] ||
+        [bid containsString:@"xcode"] || [bid containsString:@"jetbrains"] ||
+        [bid containsString:@"sublime"] || [bid containsString:@"zed"] ||
+        [bid containsString:@"alacritty"] || [bid containsString:@"kitty"]) {
+        return PlumeInputSceneCode;
+    }
+    if ([bid containsString:@"slack"] || [bid containsString:@"discord"] ||
+        [bid containsString:@"telegram"] || [bid containsString:@"whatsapp"] ||
+        [bid containsString:@"mobilesms"] || [bid containsString:@"messages"] ||
+        [bid containsString:@"wechat"]) {
+        return PlumeInputSceneChat;
+    }
+    if ([bid containsString:@"mail"] || [bid containsString:@"outlook"] ||
+        [bid containsString:@"notes"] || [bid containsString:@"pages"] ||
+        [bid containsString:@"word"] || [bid containsString:@"notion"] ||
+        [bid containsString:@"obsidian"]) {
+        return PlumeInputSceneMailDocs;
+    }
+    if ([bid containsString:@"anki"] || [bid containsString:@"duolingo"] ||
+        [bid containsString:@"wordcloud"]) {
+        return PlumeInputSceneLearning;
+    }
+    return PlumeInputSceneGeneral;
+}
+
+- (NSArray<NSDictionary *> *)allSuppressionRules {
+    if (!_subDbQueue)
+        return @[];
+    __block NSMutableArray<NSDictionary *> *rules = [NSMutableArray array];
+    [_subDbQueue inDatabase:^(FMDatabase *db) {
+        FMResultSet *res = [db executeQuery:@"SELECT raw_normalized, suppressed_target, revert_count, created_at "
+                                            @"FROM suppression_rules WHERE active = 1 ORDER BY created_at DESC"];
+        while ([res next]) {
+            [rules addObject:@{
+                @"raw" : [res stringForColumn:@"raw_normalized"] ?: @"",
+                @"target" : [res stringForColumn:@"suppressed_target"] ?: @"",
+                @"revertCount" : @([res intForColumn:@"revert_count"]),
+                @"createdAt" : @([res longLongIntForColumn:@"created_at"])
+            }];
+        }
+        [res close];
+    }];
+    return rules;
+}
+
+- (void)addSuppressionForInput:(NSString *)rawInput target:(NSString *)target {
+    if (!_subDbQueue || rawInput.length == 0)
+        return;
+    NSString *norm = [self normalizeFrenchText:rawInput];
+    if (norm.length == 0)
+        return;
+    long long now = (long long)[[NSDate date] timeIntervalSince1970];
+    [_subDbQueue inDatabase:^(FMDatabase *db) {
+        [db executeUpdate:@"INSERT INTO suppression_rules (raw_normalized, suppressed_target, revert_count, active, created_at) "
+                          @"VALUES (?, ?, 2, 1, ?) "
+                          @"ON CONFLICT(raw_normalized) DO UPDATE SET suppressed_target = excluded.suppressed_target, active = 1, revert_count = MAX(revert_count, 2)",
+                          norm, target ?: @"", @(now)];
+    }];
+}
+
+- (void)removeSuppressionForInput:(NSString *)rawInput {
+    if (!_subDbQueue || rawInput.length == 0)
+        return;
+    NSString *norm = [self normalizeFrenchText:rawInput];
+    [_subDbQueue inDatabase:^(FMDatabase *db) {
+        [db executeUpdate:@"DELETE FROM suppression_rules WHERE raw_normalized = ?", norm];
+    }];
+}
+
+- (BOOL)isInputSuppressed:(NSString *)rawInput {
+    if (!_subDbQueue || rawInput.length == 0)
+        return NO;
+    NSString *norm = [self normalizeFrenchText:rawInput];
+    if (norm.length == 0)
+        return NO;
+    __block BOOL suppressed = NO;
+    [_subDbQueue inDatabase:^(FMDatabase *db) {
+        FMResultSet *res = [db executeQuery:@"SELECT 1 FROM suppression_rules WHERE raw_normalized = ? AND active = 1 LIMIT 1", norm];
+        if ([res next])
+            suppressed = YES;
+        [res close];
+    }];
+    return suppressed;
+}
+
+- (BOOL)recordAutoCorrectionRevertForInput:(NSString *)rawInput committedTarget:(NSString *)target {
+    if (!_subDbQueue || rawInput.length == 0)
+        return NO;
+    NSString *norm = [self normalizeFrenchText:rawInput];
+    if (norm.length == 0)
+        return NO;
+    long long now = (long long)[[NSDate date] timeIntervalSince1970];
+    __block BOOL becameActive = NO;
+    [_subDbQueue inDatabase:^(FMDatabase *db) {
+        FMResultSet *res = [db executeQuery:@"SELECT revert_count, active FROM suppression_rules WHERE raw_normalized = ? LIMIT 1", norm];
+        int count = 0;
+        if ([res next]) {
+            count = [res intForColumn:@"revert_count"];
+        }
+        [res close];
+        int nextCount = count + 1;
+        int active = (nextCount >= 2) ? 1 : 0;
+        becameActive = (active == 1);
+        [db executeUpdate:@"INSERT INTO suppression_rules (raw_normalized, suppressed_target, revert_count, active, created_at) "
+                          @"VALUES (?, ?, ?, ?, ?) "
+                          @"ON CONFLICT(raw_normalized) DO UPDATE SET revert_count = excluded.revert_count, active = excluded.active, suppressed_target = excluded.suppressed_target",
+                          norm, target ?: @"", @(nextCount), @(active), @(now)];
+    }];
+    return becameActive;
+}
+
+- (NSDictionary<NSString *, NSString *> *)userProfile {
+    NSMutableDictionary<NSString *, NSString *> *profile = [@{
+        @"nativeLanguage" : @"zh-CN",
+        @"frenchLevel" : @"B1",
+        @"region" : @"ch-romand",
+        @"domain" : @"general",
+        @"style" : @"natural",
+    } mutableCopy];
+    if (!_subDbQueue)
+        return profile;
+    [_subDbQueue inDatabase:^(FMDatabase *db) {
+        FMResultSet *res = [db executeQuery:@"SELECT key, value FROM user_profile"];
+        while ([res next]) {
+            NSString *k = [res stringForColumn:@"key"];
+            NSString *v = [res stringForColumn:@"value"];
+            if (k.length > 0 && v.length > 0)
+                profile[k] = v;
+        }
+        [res close];
+    }];
+    return profile;
+}
+
+- (void)updateUserProfile:(NSDictionary<NSString *, NSString *> *)updates {
+    if (!_subDbQueue || ![updates isKindOfClass:NSDictionary.class])
+        return;
+    NSSet *allowedKeys = [NSSet setWithArray:@[ @"nativeLanguage", @"frenchLevel", @"region", @"domain", @"style" ]];
+    [_subDbQueue inDatabase:^(FMDatabase *db) {
+        for (NSString *key in updates) {
+            if (![allowedKeys containsObject:key])
+                continue;
+            id val = updates[key];
+            if ([val isKindOfClass:NSString.class] && [val length] > 0 && [val length] <= 64) {
+                [db executeUpdate:@"INSERT OR REPLACE INTO user_profile (key, value) VALUES (?, ?)", key, val];
+            }
+        }
+    }];
+}
+
+#pragma mark - Phase 3: Sentence-Level Grammar Assistant & Privacy-First Error Ledger
+
+- (NSDictionary<NSString *, NSString *> *)grammarSuggestionForSentenceTokens:(NSArray<NSString *> *)tokens {
+    if (tokens.count < 2 || !_frenchDbQueue)
+        return nil;
+
+    NSString *lastRaw = tokens.lastObject;
+    NSString *prevRaw = tokens[tokens.count - 2];
+    NSString *lastNorm = [self normalizeFrenchText:lastRaw];
+    NSString *prevNorm = [self normalizeFrenchText:prevRaw];
+    if (lastNorm.length == 0 || prevNorm.length == 0)
+        return nil;
+
+    // 1. Mandatory French preposition contractions ("à le" -> "au", "à les" -> "aux", "de le" -> "du", "de les" -> "des", "si il" -> "s’il")
+    NSDictionary<NSString *, NSString *> *contractions = @{
+        @"a|le" : @"au",
+        @"a|les" : @"aux",
+        @"de|le" : @"du",
+        @"de|les" : @"des",
+        @"si|il" : @"s’il",
+        @"si|ils" : @"s’ils",
+    };
+    NSString *pairKey = [NSString stringWithFormat:@"%@|%@", prevNorm, lastNorm];
+    if (contractions[pairKey]) {
+        return @{
+            @"wrong" : [NSString stringWithFormat:@"%@ %@", prevRaw, lastRaw],
+            @"suggestion" : contractions[pairKey],
+            @"reason" : @"Contraction obligatoire en français",
+            @"ruleId" : @"contraction"
+        };
+    }
+
+    // 2. High-confidence subject-verb mismatch ("il ont" -> "il a", "ils a" -> "ils ont", "je aller" -> "je vais", "nous mange" -> "nous mangeons")
+    static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *irregularSubjectFixes;
+    static dispatch_once_t irgOnce;
+    dispatch_once(&irgOnce, ^{
+        irregularSubjectFixes = @{
+            @"je" : @{@"est" : @"suis", @"es" : @"suis", @"ont" : @"ai", @"as" : @"ai", @"aller" : @"vais", @"va" : @"vais", @"faire" : @"fais"},
+            @"tu" : @{@"est" : @"es", @"suis" : @"es", @"ont" : @"as", @"ai" : @"as", @"aller" : @"vas", @"faire" : @"fais"},
+            @"il" : @{@"ont" : @"a", @"ai" : @"a", @"suis" : @"est", @"sont" : @"est", @"aller" : @"va", @"faire" : @"fait"},
+            @"elle" : @{@"ont" : @"a", @"ai" : @"a", @"suis" : @"est", @"sont" : @"est", @"aller" : @"va", @"faire" : @"fait"},
+            @"on" : @{@"ont" : @"a", @"ai" : @"a", @"suis" : @"est", @"sont" : @"est", @"aller" : @"va", @"faire" : @"fait"},
+            @"nous" : @{@"est" : @"sommes", @"sont" : @"sommes", @"ont" : @"avons", @"a" : @"avons", @"aller" : @"allons", @"faire" : @"faisons"},
+            @"vous" : @{@"est" : @"êtes", @"sont" : @"êtes", @"ont" : @"avez", @"a" : @"avez", @"aller" : @"allez", @"faire" : @"faites"},
+            @"ils" : @{@"est" : @"sont", @"a" : @"ont", @"va" : @"vont", @"fait" : @"font"},
+            @"elles" : @{@"est" : @"sont", @"a" : @"ont", @"va" : @"vont", @"fait" : @"font"},
+        };
+    });
+    NSString *subjFix = irregularSubjectFixes[prevNorm][lastNorm];
+    if (subjFix.length > 0) {
+        return @{
+            @"wrong" : lastRaw,
+            @"suggestion" : [self candidate:subjFix matchingCaseOfInput:lastRaw],
+            @"reason" : [NSString stringWithFormat:@"Accord sujet-verbe après « %@ »", prevRaw],
+            @"ruleId" : @"subject_verb_agreement"
+        };
+    }
+
+    // 3. Infinitive after modal/preposition ("je vais mangé" -> "manger", "pour parles" -> "parler")
+    if (([prevNorm isEqualToString:@"pour"] || [prevNorm isEqualToString:@"sans"] ||
+         [prevNorm isEqualToString:@"vais"] || [prevNorm isEqualToString:@"vas"] ||
+         [prevNorm isEqualToString:@"va"] || [prevNorm isEqualToString:@"veux"] ||
+         [prevNorm isEqualToString:@"peux"] || [prevNorm isEqualToString:@"dois"]) &&
+        lastNorm.length >= 4 && ![lastNorm hasSuffix:@"er"] && ![lastNorm hasSuffix:@"ir"] && ![lastNorm hasSuffix:@"re"]) {
+        NSString *candInf = nil;
+        if ([lastNorm hasSuffix:@"e"]) {
+            candInf = [lastNorm stringByAppendingString:@"r"];
+        } else if ([lastNorm hasSuffix:@"es"]) {
+            candInf = [[lastNorm substringToIndex:lastNorm.length - 1] stringByAppendingString:@"r"];
+        }
+        if (candInf.length > 0) {
+            __block NSString *infLemma = nil;
+            [_frenchDbQueue inDatabase:^(FMDatabase *db) {
+                FMResultSet *r = [db executeQuery:@"SELECT lemma FROM french_conjugations WHERE lemma_normalized = ? LIMIT 1", candInf];
+                if ([r next])
+                    infLemma = [r stringForColumn:@"lemma"];
+                [r close];
+            }];
+            if (infLemma.length > 0) {
+                return @{
+                    @"wrong" : lastRaw,
+                    @"suggestion" : [self candidate:infLemma matchingCaseOfInput:lastRaw],
+                    @"reason" : [NSString stringWithFormat:@"Infinitif attendu après « %@ »", prevRaw],
+                    @"ruleId" : @"infinitive_after_modal"
+                };
+            }
+        }
+    }
+
+    // 4. Plural determiner + singular noun missing '-s' ("les chat" -> "les chats", "deux livre" -> "deux livres")
+    static NSSet *pluralDets;
+    static dispatch_once_t plOnce;
+    dispatch_once(&plOnce, ^{
+        pluralDets = [NSSet setWithArray:@[ @"les", @"des", @"ces", @"mes", @"tes", @"ses", @"nos", @"vos", @"leurs", @"deux", @"trois", @"quatre", @"cinq", @"plusieurs", @"quelques" ]];
+    });
+    if ([pluralDets containsObject:prevNorm] && lastNorm.length >= 3 &&
+        ![lastNorm hasSuffix:@"s"] && ![lastNorm hasSuffix:@"x"] && ![lastNorm hasSuffix:@"z"]) {
+        std::shared_ptr<const std::unordered_map<std::string, uint8_t>> pMap;
+        @synchronized(self) {
+            pMap = _posMap;
+        }
+        uint8_t pm = 0;
+        if (pMap) {
+            auto it = pMap->find(lastNorm.UTF8String);
+            if (it != pMap->end())
+                pm = it->second;
+        }
+        if ((pm & (PLUME_POS_NOUN_M | PLUME_POS_NOUN_F)) && !(pm & PLUME_POS_ADV)) {
+            NSString *plNorm = [lastNorm stringByAppendingString:@"s"];
+            __block NSString *plWord = nil;
+            [_frenchDbQueue inDatabase:^(FMDatabase *db) {
+                FMResultSet *r = [db executeQuery:@"SELECT word FROM french_words WHERE normalized = ? AND frequency >= 500000 ORDER BY frequency DESC LIMIT 1", plNorm];
+                if ([r next])
+                    plWord = [r stringForColumn:@"word"];
+                [r close];
+            }];
+            if (plWord.length > 0) {
+                return @{
+                    @"wrong" : lastRaw,
+                    @"suggestion" : [self candidate:plWord matchingCaseOfInput:lastRaw],
+                    @"reason" : [NSString stringWithFormat:@"Pluriel attendu après « %@ »", prevRaw],
+                    @"ruleId" : @"plural_noun_agreement"
+                };
+            }
+        }
+    }
+
+    return nil;
+}
+
+- (void)recordCorrectionEventForRawInput:(NSString *)rawInput
+                           correctedWord:(NSString *)correctedWord
+                               errorType:(NSString *)errorType {
+    if (!_subDbQueue || rawInput.length == 0 || correctedWord.length == 0)
+        return;
+    if (preference && [preference objectForKey:@"learningLedgerEnabled"] != nil &&
+        ![preference boolForKey:@"learningLedgerEnabled"]) {
+        return;
+    }
+    NSString *rawLower = [[self normalizeFrenchText:rawInput] lowercaseString];
+    NSString *corrClean = [ConversionEngine stripCandidateAnnotation:correctedWord];
+    if (rawLower.length == 0 || corrClean.length == 0)
+        return;
+    if ([rawLower isEqualToString:[corrClean lowercaseString]])
+        return;
+    long long now = (long long)[[NSDate date] timeIntervalSince1970];
+    [_subDbQueue inDatabase:^(FMDatabase *db) {
+        [db executeUpdate:@"INSERT INTO error_ledger (raw_input, corrected_word, error_type, count, last_seen_at) "
+                          @"VALUES (?, ?, ?, 1, ?) "
+                          @"ON CONFLICT(raw_input, corrected_word, error_type) DO UPDATE SET count = count + 1, last_seen_at = excluded.last_seen_at",
+                          rawLower, corrClean, errorType ?: @"spelling", @(now)];
+    }];
+}
+
+- (NSArray<NSDictionary *> *)errorLedgerEntriesWithLimit:(NSInteger)limit {
+    if (!_subDbQueue || limit <= 0)
+        return @[];
+    __block NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
+    [_subDbQueue inDatabase:^(FMDatabase *db) {
+        FMResultSet *res = [db executeQuery:@"SELECT raw_input, corrected_word, error_type, count, last_seen_at "
+                                            @"FROM error_ledger ORDER BY count DESC, last_seen_at DESC LIMIT ?",
+                                            @(limit)];
+        while ([res next]) {
+            [items addObject:@{
+                @"raw" : [res stringForColumn:@"raw_input"] ?: @"",
+                @"corrected" : [res stringForColumn:@"corrected_word"] ?: @"",
+                @"errorType" : [res stringForColumn:@"error_type"] ?: @"spelling",
+                @"count" : @([res intForColumn:@"count"]),
+                @"lastSeenAt" : @([res longLongIntForColumn:@"last_seen_at"])
+            }];
+        }
+        [res close];
+    }];
+    return items;
+}
+
+- (void)clearErrorLedger {
+    if (!_subDbQueue)
+        return;
+    [_subDbQueue inDatabase:^(FMDatabase *db) {
+        [db executeUpdate:@"DELETE FROM error_ledger"];
+    }];
+}
+
+- (NSString *)exportErrorLedgerCSV {
+    NSArray<NSDictionary *> *entries = [self errorLedgerEntriesWithLimit:5000];
+    NSMutableString *csv = [NSMutableString stringWithString:@"raw_input,corrected_word,error_type,count,last_seen_at\n"];
+    auto esc = ^NSString *(NSString *s) {
+        NSString *escaped = [s stringByReplacingOccurrencesOfString:@"\"" withString:@"\"\""];
+        return [NSString stringWithFormat:@"\"%@\"", escaped];
+    };
+    for (NSDictionary *row in entries) {
+        [csv appendFormat:@"%@,%@,%@,%@,%@\n",
+                          esc(row[@"raw"]),
+                          esc(row[@"corrected"]),
+                          esc(row[@"errorType"]),
+                          row[@"count"],
+                          row[@"lastSeenAt"]];
+    }
+    return csv;
 }
 
 @end

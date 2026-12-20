@@ -549,6 +549,23 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     [targetClient insertText:output replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
     _lastCommittedSurfaceWord = [cleanText copy];
     _lastCommittedRawOutput = [output copy];
+
+    if (original.length > 0 && _recentDirectDigits.length == 0 && !isReverseLookup &&
+        ![cleanText isEqualToString:original]) {
+        _pendingUndoRawInput = [original copy];
+        _pendingUndoCommittedOutput = [output copy];
+        _pendingUndoCleanWord = [cleanText copy];
+        [engine recordCorrectionEventForRawInput:original
+                                   correctedWord:cleanText
+                                       errorType:([[engine normalizeFrenchText:cleanText] isEqualToString:[engine normalizeFrenchText:original]]
+                                                     ? @"accent_or_elision"
+                                                     : @"phonetic_or_spelling")];
+    } else {
+        _pendingUndoRawInput = nil;
+        _pendingUndoCommittedOutput = nil;
+        _pendingUndoCleanWord = nil;
+    }
+    _pendingGrammarSuggestion = [engine grammarSuggestionForSentenceTokens:_recentWords];
     [self reset];
 }
 
@@ -566,6 +583,12 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 - (BOOL)onKeyEvent:(NSEvent *)event client:(id)sender {
     _currentClient = sender;
     sActiveController = self;
+    if ([sender respondsToSelector:@selector(bundleIdentifier)]) {
+        engine.activeScene = [ConversionEngine sceneForBundleIdentifier:[sender bundleIdentifier]];
+    }
+    if (preference && [preference boolForKey:@"assistivePaused"]) {
+        return NO;
+    }
     NSInteger keyCode = event.keyCode;
     NSString *characters = event.characters;
 
@@ -578,6 +601,37 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
         if (hasBufferedText && keyCode == KEY_DELETE) {
             return [self deleteBackward:sender];
         }
+        // One-step atomic undo of the immediately preceding auto-correction on Backspace
+        if (!hasBufferedText && keyCode == KEY_DELETE &&
+            _pendingUndoCommittedOutput.length > 0 && _pendingUndoRawInput.length > 0) {
+            BOOL reverted = NO;
+            if ([sender respondsToSelector:@selector(selectedRange)] &&
+                [sender respondsToSelector:@selector(stringFromRange:actualRange:)] &&
+                [sender respondsToSelector:@selector(insertText:replacementRange:)]) {
+                NSRange sel = [sender selectedRange];
+                NSUInteger len = _pendingUndoCommittedOutput.length;
+                if (sel.location != NSNotFound && sel.length == 0 && sel.location >= len) {
+                    NSRange replaceRange = NSMakeRange(sel.location - len, len);
+                    NSRange actualRange = NSMakeRange(NSNotFound, 0);
+                    NSString *preceding = [sender stringFromRange:replaceRange actualRange:&actualRange];
+                    if ([preceding isEqualToString:_pendingUndoCommittedOutput]) {
+                        [sender insertText:_pendingUndoRawInput replacementRange:replaceRange];
+                        [engine recordAutoCorrectionRevertForInput:_pendingUndoRawInput
+                                                    committedTarget:_pendingUndoCleanWord];
+                        reverted = YES;
+                    }
+                }
+            }
+            _pendingUndoRawInput = nil;
+            _pendingUndoCommittedOutput = nil;
+            _pendingUndoCleanWord = nil;
+            if (reverted) {
+                return YES;
+            }
+        }
+        _pendingUndoRawInput = nil;
+        _pendingUndoCommittedOutput = nil;
+        _pendingUndoCleanWord = nil;
         _lastCommittedSurfaceWord = nil;
         _lastCommittedRawOutput = nil;
         if (hasBufferedText) {
@@ -998,8 +1052,16 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     _recentDirectDigits = nil;
     _lastCommittedSurfaceWord = nil;
     _lastCommittedRawOutput = nil;
+    _pendingUndoRawInput = nil;
+    _pendingUndoCommittedOutput = nil;
+    _pendingUndoCleanWord = nil;
+    _pendingGrammarSuggestion = nil;
     _sawTechnicalCharInSegment = NO;
     _inTechnicalLine = NO;
+}
+
+- (NSDictionary<NSString *, NSString *> *)pendingGrammarSuggestion {
+    return _pendingGrammarSuggestion;
 }
 
 - (NSString *)recentContext {
@@ -1154,6 +1216,9 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 - (void)activateServer:(id)sender {
     _currentClient = sender;
     sActiveController = self;
+    if ([sender respondsToSelector:@selector(bundleIdentifier)]) {
+        engine.activeScene = [ConversionEngine sceneForBundleIdentifier:[sender bundleIdentifier]];
+    }
     [self applyKeyboardLayoutForClient:sender];
 
     _currentCandidateIndex = 1;

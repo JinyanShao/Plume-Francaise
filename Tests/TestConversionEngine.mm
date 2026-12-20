@@ -1649,4 +1649,102 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
     XCTAssertEqual(waited, 0);
 }
 
+- (void)testPhase2SceneAwarenessUndoSuppressionPauseAndProfile {
+    // 1. Scene detection from bundleIdentifier
+    XCTAssertEqual([ConversionEngine sceneForBundleIdentifier:@"com.microsoft.VSCode"], PlumeInputSceneCode);
+    XCTAssertEqual([ConversionEngine sceneForBundleIdentifier:@"com.tinyspeck.slackmacgap"], PlumeInputSceneChat);
+    XCTAssertEqual([ConversionEngine sceneForBundleIdentifier:@"com.apple.mail"], PlumeInputSceneMailDocs);
+
+    self.engine.activeScene = PlumeInputSceneCode;
+    BOOL autoCode = NO;
+    [self.engine getFrenchCandidates:@"aparteman" context:nil autoCommitDefault:&autoCode];
+    XCTAssertFalse(autoCode);
+    self.engine.activeScene = PlumeInputSceneGeneral;
+
+    // 2. Personal Language Profile persistence
+    [self.engine updateUserProfile:@{@"frenchLevel" : @"B2", @"region" : @"ch-romand", @"domain" : @"tech"}];
+    NSDictionary *profile = [self.engine userProfile];
+    XCTAssertEqualObjects(profile[@"frenchLevel"], @"B2");
+    XCTAssertEqualObjects(profile[@"region"], @"ch-romand");
+    XCTAssertEqualObjects(profile[@"domain"], @"tech");
+
+    // 3. One-step Backspace Undo + automatic suppression after repeated revert
+    ConversionEngine *shared = [ConversionEngine sharedEngine];
+    [shared removeSuppressionForInput:@"farmacie"];
+    {
+        [preference setBool:YES forKey:@"commitWordWithSpace"];
+        [preference setBool:YES forKey:@"learnerMode"];
+
+        FakeInsertClient *client = [[FakeInsertClient alloc] init];
+        TestInputController *controller = [[TestInputController alloc] init];
+        [controller activateServer:client];
+
+        // First auto-correction + immediate Backspace undo
+        TypeWordAndSpace(controller, client, @"farmacie");
+        XCTAssertEqualObjects(client.documentBuffer, @"pharmacie ");
+        XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\x7f", 51) client:client]);
+        XCTAssertEqualObjects(client.documentBuffer, @"farmacie");
+
+        // Second auto-correction + immediate Backspace undo -> activates Never-Correct suppression
+        client.documentBuffer = [NSMutableString string];
+        [controller resetContext];
+        TypeWordAndSpace(controller, client, @"farmacie");
+        XCTAssertEqualObjects(client.documentBuffer, @"pharmacie ");
+        XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\x7f", 51) client:client]);
+        XCTAssertEqualObjects(client.documentBuffer, @"farmacie");
+        XCTAssertTrue([shared isInputSuppressed:@"farmacie"]);
+
+        // Subsequent typing keeps "farmacie" at #1 without auto-commit
+        client.documentBuffer = [NSMutableString string];
+        [controller resetContext];
+        TypeWordAndSpace(controller, client, @"farmacie");
+        XCTAssertEqualObjects(client.documentBuffer, @"farmacie ");
+
+        // Removing suppression restores normal behavior
+        [shared removeSuppressionForInput:@"farmacie"];
+        XCTAssertFalse([shared isInputSuppressed:@"farmacie"]);
+
+        // 4. Assistive Pause mode passes keystrokes through untouched
+        [preference setBool:YES forKey:@"assistivePaused"];
+        XCTAssertFalse([controller onKeyEvent:KeyDownEvent(@"a", 0) client:client]);
+        [preference setBool:NO forKey:@"assistivePaused"];
+    }
+}
+
+- (void)testPhase3SentenceGrammarAssistantAndErrorLedger {
+    // Mandatory contractions
+    NSDictionary *g1 = [self.engine grammarSuggestionForSentenceTokens:@[ @"je", @"vais", @"à", @"le" ]];
+    XCTAssertEqualObjects(g1[@"suggestion"], @"au");
+
+    // Subject-verb agreement
+    NSDictionary *g2 = [self.engine grammarSuggestionForSentenceTokens:@[ @"il", @"ont" ]];
+    XCTAssertEqualObjects(g2[@"suggestion"], @"a");
+
+    // Infinitive after modal/preposition
+    NSDictionary *g3 = [self.engine grammarSuggestionForSentenceTokens:@[ @"pour", @"parles" ]];
+    XCTAssertEqualObjects(g3[@"suggestion"], @"parler");
+
+    // Plural noun agreement
+    NSDictionary *g4 = [self.engine grammarSuggestionForSentenceTokens:@[ @"les", @"chat" ]];
+    XCTAssertEqualObjects(g4[@"suggestion"], @"chats");
+
+    // Valid French returns nil
+    NSArray *cleanTokens = @[ @"je", @"suis", @"content" ];
+    XCTAssertNil([self.engine grammarSuggestionForSentenceTokens:cleanTokens]);
+
+    // Privacy-first error ledger recording & CSV export
+    [self.engine clearErrorLedger];
+    [self.engine recordCorrectionEventForRawInput:@"aparteman" correctedWord:@"appartement" errorType:@"phonetic"];
+    [self.engine recordCorrectionEventForRawInput:@"aparteman" correctedWord:@"appartement" errorType:@"phonetic"];
+    NSArray<NSDictionary *> *entries = [self.engine errorLedgerEntriesWithLimit:10];
+    XCTAssertEqual(entries.count, 1);
+    XCTAssertEqualObjects(entries.firstObject[@"raw"], @"aparteman");
+    XCTAssertEqualObjects(entries.firstObject[@"corrected"], @"appartement");
+    XCTAssertEqualObjects(entries.firstObject[@"count"], @2);
+
+    NSString *csv = [self.engine exportErrorLedgerCSV];
+    XCTAssertTrue([csv containsString:@"aparteman"]);
+    XCTAssertTrue([csv containsString:@"appartement"]);
+}
+
 @end

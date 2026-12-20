@@ -310,4 +310,46 @@ static NSError *stubError;
     XCTAssertEqual(badHostStatus, 403);
 }
 
+- (void)testPhase2And3ProfileSuppressionsAndWordcloudLedgerAPI {
+    NSInteger status = 0;
+    NSDictionary *json = nil;
+
+    // 1. Profile GET/POST
+    NSMutableURLRequest *postProfile = [self requestWithPath:@"/profile"
+                                                      method:@"POST"
+                                                      origin:[self trustedOrigin]
+                                                        body:@{@"frenchLevel" : @"C1", @"region" : @"ch-romand"}];
+    [self performRequest:postProfile statusCode:&status json:&json];
+    XCTAssertEqual(status, 200);
+    XCTAssertEqualObjects(json[@"frenchLevel"], @"C1");
+
+    // 2. Suppressions lifecycle
+    NSMutableURLRequest *postSup = [self requestWithPath:@"/suppressions"
+                                                  method:@"POST"
+                                                  origin:[self trustedOrigin]
+                                                    body:@{@"raw" : @"xtestword", @"target" : @"test"}];
+    [self performRequest:postSup statusCode:&status json:&json];
+    XCTAssertEqual(status, 200);
+    XCTAssertTrue([json[@"items"] count] >= 1);
+
+    NSMutableURLRequest *delSup = [self requestWithPath:@"/suppressions/xtestword" method:@"DELETE" origin:[self trustedOrigin] body:nil];
+    [self performRequest:delSup statusCode:&status json:&json];
+    XCTAssertEqual(status, 200);
+
+    // 3. Protected Wordcloud read-only ledger API
+    ConversionEngine *shared = [ConversionEngine sharedEngine];
+    [shared clearErrorLedger];
+    [shared recordCorrectionEventForRawInput:@"farmacie" correctedWord:@"pharmacie" errorType:@"phonetic"];
+    NSMutableURLRequest *getLedger = [self requestWithPath:@"/wordcloud/ledger" method:@"GET" origin:nil body:nil];
+    [self performRequest:getLedger statusCode:&status json:&json];
+    XCTAssertEqual(status, 200);
+    XCTAssertEqualObjects(json[@"source"], @"plume-francaise");
+    XCTAssertTrue([json[@"count"] integerValue] >= 1);
+
+    // Untrusted origin cannot clear ledger
+    NSMutableURLRequest *badDelLedger = [self requestWithPath:@"/wordcloud/ledger" method:@"DELETE" origin:@"https://evil.example" body:nil];
+    [self performRequest:badDelLedger statusCode:&status json:nil];
+    XCTAssertEqual(status, 403);
+}
+
 @end

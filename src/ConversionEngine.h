@@ -3,6 +3,14 @@
 
 extern NSString *const PlumeCandidateAnnotationSeparator;
 
+typedef NS_ENUM(NSInteger, PlumeInputScene) {
+    PlumeInputSceneGeneral = 0,
+    PlumeInputSceneCode = 1,
+    PlumeInputSceneChat = 2,
+    PlumeInputSceneMailDocs = 3,
+    PlumeInputSceneLearning = 4,
+};
+
 @interface ConversionEngine : NSObject
 
 + (instancetype)sharedEngine;
@@ -43,6 +51,27 @@ extern NSString *const PlumeCandidateAnnotationSeparator;
 - (void)recordWordSelection:(NSString *)word forInput:(NSString *)input;
 - (void)resetLearnedSelections;
 
+// Phase 2: Scene awareness, User Control (Suppression), and Personal Language Profile
++ (PlumeInputScene)sceneForBundleIdentifier:(NSString *)bundleIdentifier;
+- (NSArray<NSDictionary *> *)allSuppressionRules;
+- (void)addSuppressionForInput:(NSString *)rawInput target:(NSString *)target;
+- (void)removeSuppressionForInput:(NSString *)rawInput;
+- (BOOL)isInputSuppressed:(NSString *)rawInput;
+- (BOOL)recordAutoCorrectionRevertForInput:(NSString *)rawInput committedTarget:(NSString *)target;
+
+- (NSDictionary<NSString *, NSString *> *)userProfile;
+- (void)updateUserProfile:(NSDictionary<NSString *, NSString *> *)updates;
+
+// Phase 3: Sentence-Level Grammar Assistant & Privacy-First Error Ledger (Wordcloud)
+- (NSDictionary<NSString *, NSString *> *)grammarSuggestionForSentenceTokens:(NSArray<NSString *> *)tokens;
+- (void)recordCorrectionEventForRawInput:(NSString *)rawInput
+                           correctedWord:(NSString *)correctedWord
+                               errorType:(NSString *)errorType;
+- (NSArray<NSDictionary *> *)errorLedgerEntriesWithLimit:(NSInteger)limit;
+- (void)clearErrorLedger;
+- (NSString *)exportErrorLedgerCSV;
+
+@property (atomic, assign) PlumeInputScene activeScene;
 @property NSDictionary *substitutions;
 
 @end
