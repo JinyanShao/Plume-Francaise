@@ -1367,6 +1367,10 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
             }
             if ([prefix isEqualToString:@"l"] && [remainder isEqualToString:@"et"])
                 continue;
+            if (([prefix isEqualToString:@"m"] || [prefix isEqualToString:@"t"]) &&
+                ![cliticSubjects containsObject:lastContextWord]) {
+                continue;
+            }
             if ([prefix isEqualToString:@"s"] &&
                 ![remainder isEqualToString:@"il"] && ![remainder isEqualToString:@"ils"] &&
                 ![remainder isEqualToString:@"est"] && ![remainder isEqualToString:@"etait"] &&
@@ -2505,7 +2509,7 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         return [right[@"score"] compare:left[@"score"]];
     }];
 
-    if (isHighConfidenceOut && !exactPhoneticOnly && matches.count > 0 && normalized.length >= 6 &&
+    if (isHighConfidenceOut && !exactPhoneticOnly && matches.count > 0 && normalized.length >= 5 &&
         [input isEqualToString:[input lowercaseString]] && !IsValidEnglishWord(input)) {
         NSDictionary *top = matches.firstObject;
         NSInteger topDist = [top[@"distance"] integerValue];
@@ -2514,7 +2518,7 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         long long topFreq = [top[@"frequency"] longLongValue];
         BOOL topPhonetic = [top[@"phonetic"] boolValue];
         BOOL topPhrase = [top[@"phrase"] boolValue];
-        long long minFreq = topPhonetic ? 5000000 : 5000000;
+        long long minFreq = 5000000;
         BOOL unambiguous = YES;
         for (NSUInteger i = 1; i < matches.count; i++) {
             NSDictionary *other = matches[i];
@@ -2525,8 +2529,8 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
             unambiguous = ((topScore - otherScore) >= 1.80) && (topFreq >= otherFreq * 4);
             break;
         }
-        if ((!topPhrase || (topPDist == 0.0 && topFreq >= 8000000)) &&
-            topDist <= 1 && (!topPhonetic || topPDist == 0.0) && topFreq >= minFreq && unambiguous) {
+        if ((!topPhrase || (topPDist <= 0.16 && topFreq >= 8000000)) &&
+            topDist <= 1 && (!topPhonetic || topPDist <= 0.16) && topFreq >= minFreq && unambiguous) {
             *isHighConfidenceOut = YES;
         }
     }

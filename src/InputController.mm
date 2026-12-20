@@ -881,7 +881,7 @@ static BOOL ShouldCommitWordWithSpace(void) {
         [self ensureCandidatesUpToDate];
         BOOL allowDigitSelect = isCandidatesVisible && _candidates.count > 0 &&
                                 (_hasNavigatedCandidates || [bufferedText hasPrefix:@"?"] ||
-                                 (_autoCommitDefault && _candidates.count > 0 && ![_candidates.firstObject isEqualToString:bufferedText]));
+                                 (bufferedText.length >= 2 && ![_candidates.firstObject isEqualToString:bufferedText]));
         if (allowDigitSelect) {
             NSInteger pressedNumber = characters.integerValue;
             NSInteger pageSize = 9;
