@@ -818,7 +818,7 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
             return YES;
         }
 
-        if (isCandidatesVisible && (_hasNavigatedCandidates || [bufferedText hasPrefix:@"?"])) {
+        if (isCandidatesVisible && _candidates.count > 0) {
             [self ensureCandidatesUpToDate];
             NSInteger pressedNumber = characters.integerValue;
             NSInteger pageSize = 9;

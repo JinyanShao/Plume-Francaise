@@ -2494,7 +2494,8 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
             unambiguous = ((topScore - otherScore) >= 1.80) && (topFreq >= otherFreq * 4);
             break;
         }
-        if (!topPhrase && topDist <= 1 && (!topPhonetic || topPDist == 0.0) && topFreq >= minFreq && unambiguous) {
+        if ((!topPhrase || (topPDist == 0.0 && topFreq >= 8000000)) &&
+            topDist <= 1 && (!topPhonetic || topPDist == 0.0) && topFreq >= minFreq && unambiguous) {
             *isHighConfidenceOut = YES;
         }
     }
