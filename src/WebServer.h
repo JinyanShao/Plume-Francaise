@@ -2,7 +2,7 @@
 
 @interface WebServer : NSObject
 
-@property(nonatomic, readonly) NSUInteger port;
+@property(atomic, readonly) NSUInteger port;
 
 + (instancetype)sharedServer;
 

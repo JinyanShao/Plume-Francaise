@@ -130,11 +130,14 @@
         <h2 id="profile-title">Profil linguistique &amp; Contrôle</h2>
         <p>Adaptez Plume Française à votre profil, mettez l'assistance en pause ou gérez vos mots protégés (Ne jamais corriger).</p>
       </div>
-      <label class="toggle-row">
+      <label class="toggle">
         <input type="checkbox" id="assistivePaused">
-        <span>Mettre l'assistance en pause (frappe brute directe)</span>
+        <div>
+          <strong>Mettre l'assistance en pause</strong>
+          <small>Laisse passer toutes les frappes brutes sans conversion ni suggestion.</small>
+        </div>
       </label>
-      <div class="substitution-form">
+      <div class="profile-grid">
         <label>
           <span>Langue maternelle</span>
           <select id="profileNativeLang">
@@ -162,10 +165,45 @@
             <option value="be">Belgique</option>
           </select>
         </label>
+        <label>
+          <span>Domaine</span>
+          <select id="profileDomain">
+            <option value="general">Général</option>
+            <option value="tech">Tech / Code</option>
+            <option value="academic">Académique</option>
+            <option value="business">Travail / Business</option>
+          </select>
+        </label>
+        <label>
+          <span>Style</span>
+          <select id="profileStyle">
+            <option value="natural">Naturel</option>
+            <option value="formal">Formel</option>
+            <option value="casual">Familier</option>
+          </select>
+        </label>
       </div>
       <div>
-        <h3>Mots protégés (Ne jamais corriger)</h3>
-        <table>
+        <h2 style="margin-top: 24px; font-size: 16px;">Mots protégés (Ne jamais corriger)</h2>
+        <form id="suppressionForm" class="substitution-form">
+          <label>
+            <span>Mot brut</span>
+            <input id="suppressionRaw" name="raw" autocomplete="off" required>
+          </label>
+          <label>
+            <span>Correction bloquée (optionnel)</span>
+            <input id="suppressionTarget" name="target" autocomplete="off">
+          </label>
+          <button type="submit">Protéger</button>
+        </form>
+        <table aria-label="Mots protégés">
+          <thead>
+            <tr>
+              <th scope="col">Mot brut</th>
+              <th scope="col">Correction bloquée</th>
+              <th scope="col"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
           <tbody id="suppressionsBody"></tbody>
         </table>
         <p id="suppressionsEmpty" class="empty">Aucun mot protégé pour le moment.</p>
@@ -177,14 +215,17 @@
         <h2 id="wordcloud-title">Journal des mots difficiles (Wordcloud)</h2>
         <p>Enregistre uniquement les paires de mots corrigés (jamais vos phrases complètes) pour révision ou export local vers Wordcloud.</p>
       </div>
-      <label class="toggle-row">
+      <label class="toggle">
         <input type="checkbox" id="learningLedgerEnabled" checked>
-        <span>Activer le journal local des mots corrigés</span>
+        <div>
+          <strong>Activer le journal local des mots corrigés</strong>
+          <small>Stocké localement sur ce Mac, exportable en CSV/JSON.</small>
+        </div>
       </label>
       <div class="update-row">
-        <a href="/wordcloud/export?format=csv" download="plume_error_ledger.csv"><button type="button">Exporter CSV</button></a>
+        <a class="button-link" href="/wordcloud/export?format=csv" download="plume_error_ledger.csv">Exporter CSV</a>
         <button id="clearLedgerButton" type="button">Effacer le journal</button>
-        <span id="ledgerStatus"></span>
+        <span id="ledgerStatus" aria-live="polite"></span>
       </div>
     </section>
 

@@ -157,6 +157,12 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 
 @end
 
+static BOOL ShouldCommitWordWithSpace(void) {
+    if (!preference || [preference objectForKey:@"commitWordWithSpace"] == nil)
+        return YES;
+    return [preference boolForKey:@"commitWordWithSpace"];
+}
+
 @implementation InputController
 
 + (instancetype)activeController {
@@ -268,6 +274,8 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     switch (event.type) {
     case NSEventTypeFlagsChanged:
         if (_lastEventType == NSEventTypeFlagsChanged && _lastModifiers == modifiers) {
+            _lastModifiers = modifiers;
+            _lastEventType = event.type;
             return YES;
         }
         break;
@@ -280,6 +288,8 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
                 [self commitComposition:sender];
             }
             _swallowNextSpaceAfterPunctuation = NO;
+            _lastModifiers = modifiers;
+            _lastEventType = event.type;
             return NO;
         }
 
@@ -288,18 +298,33 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
         if (_deadKeyState != 0 || ((modifiers & NSEventModifierFlagOption) && event.characters.length == 0)) {
             if (event.keyCode == KEY_DELETE || event.keyCode == KEY_ESC) {
                 _deadKeyState = 0;
-                return YES;
+                _lastModifiers = modifiers;
+                _lastEventType = event.type;
+                return hasBufferedText ? [self onKeyEvent:event client:sender] : NO;
             }
             BOOL isDeadPrefix = NO;
             NSString *composed = [self translateDeadKeyEvent:event consumedAsDeadKeyPrefix:&isDeadPrefix];
             if (isDeadPrefix) {
+                _lastModifiers = modifiers;
+                _lastEventType = event.type;
                 return YES;
             }
             if (composed.length == 1 && IsFrenchInputLetter([composed characterAtIndex:0])) {
+                if (preference && [preference boolForKey:@"assistivePaused"]) {
+                    _lastModifiers = modifiers;
+                    _lastEventType = event.type;
+                    return NO;
+                }
                 _currentClient = sender;
+                sActiveController = self;
+                if ([sender respondsToSelector:@selector(bundleIdentifier)]) {
+                    engine.activeScene = [ConversionEngine sceneForBundleIdentifier:[sender bundleIdentifier]];
+                }
                 _swallowNextSpaceAfterPunctuation = NO;
                 [self originalBufferAppend:composed client:sender];
                 [self refreshCandidateWindow];
+                _lastModifiers = modifiers;
+                _lastEventType = event.type;
                 return YES;
             }
         }
@@ -315,6 +340,8 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
             }
             _recentDirectDigits = nil;
             _swallowNextSpaceAfterPunctuation = NO;
+            _lastModifiers = modifiers;
+            _lastEventType = event.type;
             return NO;
         }
 
@@ -420,41 +447,39 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     BOOL supportsStringFromRange = [targetClient respondsToSelector:@selector(stringFromRange:actualRange:)];
     NSRange replaceRange = NSMakeRange(NSNotFound, 0);
 
-    // 1. Prefer markedRange atomic replacement when available so we verify _lastCommittedRawOutput
-    // and replace both the preceding article and active marked text in one insertText call.
+    // 1. Prefer markedRange atomic replacement when available AND stringFromRange verification succeeds
     BOOL usedMarkedRange = NO;
-    if ([targetClient respondsToSelector:@selector(markedRange)]) {
+    if (supportsStringFromRange && [targetClient respondsToSelector:@selector(markedRange)]) {
         NSRange marked = [targetClient markedRange];
         if (marked.location != NSNotFound && marked.location >= prevLen) {
             NSRange prevRange = NSMakeRange(marked.location - prevLen, prevLen);
-            if (supportsStringFromRange) {
-                NSRange actual = NSMakeRange(0, 0);
-                NSString *precedingText = [targetClient stringFromRange:prevRange actualRange:&actual];
-                if (!precedingText || ![precedingText isEqualToString:_lastCommittedRawOutput]) {
-                    return NO;
-                }
+            NSRange actual = NSMakeRange(0, 0);
+            NSString *precedingText = [targetClient stringFromRange:prevRange actualRange:&actual];
+            if (!precedingText || ![precedingText isEqualToString:_lastCommittedRawOutput]) {
+                return NO;
             }
             replaceRange = NSMakeRange(prevRange.location, prevLen + marked.length);
             usedMarkedRange = YES;
         }
     }
 
-    // 2. Fallback when markedRange is unavailable or NSNotFound: clear marked text first,
-    // then verify selectedRange and preceding text.
+    // 2. Fallback when markedRange is unavailable or NSNotFound: verify selectedRange first, then clear marked text.
     if (!usedMarkedRange) {
         if (![targetClient respondsToSelector:@selector(selectedRange)]) {
             return NO;
         }
-
+        NSRange sel = [targetClient selectedRange];
+        if (sel.location == NSNotFound || sel.location < prevLen) {
+            return NO;
+        }
         if ([targetClient respondsToSelector:@selector(setMarkedText:selectionRange:replacementRange:)]) {
             [targetClient setMarkedText:@""
                          selectionRange:NSMakeRange(0, 0)
                        replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
-        }
-
-        NSRange sel = [targetClient selectedRange];
-        if (sel.location == NSNotFound || sel.location < prevLen) {
-            return NO;
+            sel = [targetClient selectedRange];
+            if (sel.location == NSNotFound || sel.location < prevLen) {
+                return NO;
+            }
         }
 
         NSRange candidateRange = NSMakeRange(sel.location - prevLen, prevLen);
@@ -542,6 +567,7 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     }
 
     NSString *output = [cleanText stringByAppendingString:trailingSpace];
+    BOOL hadDirectDigits = (_recentDirectDigits.length > 0);
     _recentDirectDigits = nil;
     _deadKeyState = 0;
     _swallowNextSpaceAfterPunctuation = NO;
@@ -550,7 +576,7 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     _lastCommittedSurfaceWord = [cleanText copy];
     _lastCommittedRawOutput = [output copy];
 
-    if (original.length > 0 && _recentDirectDigits.length == 0 && !isReverseLookup &&
+    if (original.length > 0 && !hadDirectDigits && !isReverseLookup &&
         ![cleanText isEqualToString:original]) {
         _pendingUndoRawInput = [original copy];
         _pendingUndoCommittedOutput = [output copy];
@@ -643,14 +669,14 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     if (keyCode == KEY_SPACE) {
         if (hasBufferedText) {
             if (_inTechnicalLine) {
-                BOOL addSpace = [preference boolForKey:@"commitWordWithSpace"];
+                BOOL addSpace = ShouldCommitWordWithSpace();
                 [self commitText:[self originalBuffer] withTrailingSpace:addSpace recordLearning:NO allowArticleCorrection:NO client:sender];
                 _inTechnicalLine = YES;
                 return YES;
             }
             BOOL shouldLearn = NO;
             NSString *target = [self resolvedTextForAutoCommitWithLearning:&shouldLearn];
-            BOOL addSpace = [preference boolForKey:@"commitWordWithSpace"];
+            BOOL addSpace = ShouldCommitWordWithSpace();
             [self commitText:target withTrailingSpace:addSpace recordLearning:shouldLearn client:sender];
             return YES;
         }
@@ -723,30 +749,42 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
             if (!_hasNavigatedCandidates) {
                 _hasNavigatedCandidates = YES;
                 if (_autoCommitDefault && _candidates.count > 1) {
-                    // Candidate #1 is already visually highlighted in IMKCandidates; advance directly to #2.
-                    [sharedCandidates moveDown:self];
-                    _currentCandidateIndex = MIN(2, (NSInteger)_candidates.count);
+                    _currentCandidateIndex = 2;
                 } else {
-                    if ([self ownsSharedCandidates]) {
-                        [sharedCandidates moveDown:self];
-                    }
                     _currentCandidateIndex = 1;
-                    if (_candidates.count > 0) {
-                        [self setComposedBuffer:_candidates.firstObject];
-                        [self showPreeditString:_candidates.firstObject];
-                    }
                 }
             } else {
-                [sharedCandidates moveDown:self];
                 _currentCandidateIndex = MIN(_currentCandidateIndex + 1, (NSInteger)_candidates.count);
+            }
+            if (_candidates.count > 0 && _currentCandidateIndex >= 1 && _currentCandidateIndex <= (NSInteger)_candidates.count) {
+                NSInteger ident = [sharedCandidates candidateIdentifierAtLineNumber:_currentCandidateIndex - 1];
+                if (ident != NSNotFound && ident >= 0) {
+                    [sharedCandidates selectCandidateWithIdentifier:ident];
+                } else {
+                    [sharedCandidates moveDown:self];
+                }
+                NSString *selCand = _candidates[_currentCandidateIndex - 1];
+                [self setComposedBuffer:selCand];
+                [self showPreeditString:selCand];
             }
             return YES;
         }
 
         if (keyCode == KEY_ARROW_UP) {
+            [self ensureCandidatesUpToDate];
             _hasNavigatedCandidates = YES;
-            [sharedCandidates moveUp:self];
             _currentCandidateIndex = MAX(_currentCandidateIndex - 1, 1);
+            if (_candidates.count > 0 && _currentCandidateIndex <= (NSInteger)_candidates.count) {
+                NSInteger ident = [sharedCandidates candidateIdentifierAtLineNumber:_currentCandidateIndex - 1];
+                if (ident != NSNotFound && ident >= 0) {
+                    [sharedCandidates selectCandidateWithIdentifier:ident];
+                } else {
+                    [sharedCandidates moveUp:self];
+                }
+                NSString *selCand = _candidates[_currentCandidateIndex - 1];
+                [self setComposedBuffer:selCand];
+                [self showPreeditString:selCand];
+            }
             return YES;
         }
 
@@ -767,6 +805,28 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
         keyCode == KEY_HOME || keyCode == KEY_END) {
         _swallowNextSpaceAfterPunctuation = NO;
         _recentDirectDigits = nil;
+        if (keyCode == KEY_TAB && !hasBufferedText && _pendingGrammarSuggestion != nil) {
+            NSString *wrong = _pendingGrammarSuggestion[@"wrong"];
+            NSString *suggestion = _pendingGrammarSuggestion[@"suggestion"];
+            _pendingGrammarSuggestion = nil;
+            if (wrong.length > 0 && suggestion.length > 0 &&
+                [sender respondsToSelector:@selector(selectedRange)] &&
+                [sender respondsToSelector:@selector(stringFromRange:actualRange:)] &&
+                [sender respondsToSelector:@selector(insertText:replacementRange:)]) {
+                NSRange sel = [sender selectedRange];
+                NSString *wrongWithSpace = [wrong stringByAppendingString:@" "];
+                NSUInteger len = wrongWithSpace.length;
+                if (sel.location != NSNotFound && sel.length == 0 && sel.location >= len) {
+                    NSRange replaceRange = NSMakeRange(sel.location - len, len);
+                    NSRange actual = NSMakeRange(0, 0);
+                    NSString *preceding = [sender stringFromRange:replaceRange actualRange:&actual];
+                    if ([preceding isEqualToString:wrongWithSpace]) {
+                        [sender insertText:[suggestion stringByAppendingString:@" "] replacementRange:replaceRange];
+                        return YES;
+                    }
+                }
+            }
+        }
         if (hasBufferedText) {
             [self commitComposition:sender];
         } else if (keyCode != KEY_TAB) {
@@ -818,36 +878,39 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
             return YES;
         }
 
-        if (isCandidatesVisible && _candidates.count > 0) {
-            [self ensureCandidatesUpToDate];
+        [self ensureCandidatesUpToDate];
+        BOOL allowDigitSelect = isCandidatesVisible && _candidates.count > 0 &&
+                                (_hasNavigatedCandidates || [bufferedText hasPrefix:@"?"] ||
+                                 (_autoCommitDefault && _candidates.count > 0 && ![_candidates.firstObject isEqualToString:bufferedText]));
+        if (allowDigitSelect) {
             NSInteger pressedNumber = characters.integerValue;
             NSInteger pageSize = 9;
             if (pressedNumber >= 1 && pressedNumber <= pageSize) {
                 NSString *candidate = nil;
-                if (sharedCandidates) {
+                NSInteger selectedCandidateIndex = MAX(_currentCandidateIndex - 1, 0);
+                NSInteger pageStartIndex = (selectedCandidateIndex / pageSize) * pageSize;
+                NSInteger candidateIndex = pageStartIndex + pressedNumber - 1;
+                if (candidateIndex < (NSInteger)_candidates.count) {
+                    candidate = _candidates[candidateIndex];
+                } else if (sharedCandidates) {
                     NSInteger ident = [sharedCandidates candidateIdentifierAtLineNumber:pressedNumber - 1];
                     if (ident != NSNotFound && ident >= 0 && [sharedCandidates selectCandidateWithIdentifier:ident]) {
                         candidate = [sharedCandidates selectedCandidateString].string;
                     }
                 }
-                if (candidate.length == 0) {
-                    NSInteger selectedCandidateIndex = MAX(_currentCandidateIndex - 1, 0);
-                    NSInteger pageStartIndex = (selectedCandidateIndex / pageSize) * pageSize;
-                    NSInteger candidateIndex = pageStartIndex + pressedNumber - 1;
-                    if (candidateIndex < (NSInteger)_candidates.count) {
-                        candidate = _candidates[candidateIndex];
-                    }
-                }
                 if (candidate.length > 0) {
                     NSString *cleanCand = [ConversionEngine stripCandidateAnnotation:candidate];
-                    BOOL addSpace = [preference boolForKey:@"commitWordWithSpace"];
+                    BOOL addSpace = ShouldCommitWordWithSpace();
                     [self commitText:cleanCand withTrailingSpace:addSpace recordLearning:YES client:sender];
                     return YES;
                 }
             }
         }
 
-        NSString *literalWithDigit = [bufferedText stringByAppendingString:characters];
+        NSString *baseText = (_autoCommitDefault && _candidates.count > 0)
+            ? [ConversionEngine stripCandidateAnnotation:_candidates.firstObject]
+            : bufferedText;
+        NSString *literalWithDigit = [baseText stringByAppendingString:characters];
         [self commitText:literalWithDigit withTrailingSpace:NO recordLearning:NO client:sender];
         return YES;
     }
@@ -959,6 +1022,7 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
         insertedTrailingSpace = YES;
     }
 
+    BOOL hadDirectDigits = (_recentDirectDigits.length > 0);
     _recentDirectDigits = nil;
     if (IsTechnicalLiteralPunctuation(punctuation)) {
         _sawTechnicalCharInSegment = YES;
@@ -972,6 +1036,10 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
                                           originalInput:original
                                          trailingSuffix:punctSuffix
                                                  client:targetClient]) {
+        _pendingUndoRawInput = nil;
+        _pendingUndoCommittedOutput = nil;
+        _pendingUndoCleanWord = nil;
+        _pendingGrammarSuggestion = nil;
         [self reset];
         _swallowNextSpaceAfterPunctuation = insertedTrailingSpace;
         if ([sentenceEndings containsObject:punctuation] && !preserveAbbreviationContext)
@@ -984,6 +1052,21 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     [targetClient insertText:finalOut replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
     _lastCommittedSurfaceWord = [cleanText copy];
     _lastCommittedRawOutput = [finalOut copy];
+    if (original.length > 0 && !hadDirectDigits && ![original hasPrefix:@"?"] && ![cleanText isEqualToString:original]) {
+        _pendingUndoRawInput = [original copy];
+        _pendingUndoCommittedOutput = [finalOut copy];
+        _pendingUndoCleanWord = [cleanText copy];
+        [engine recordCorrectionEventForRawInput:original
+                                   correctedWord:cleanText
+                                       errorType:([[engine normalizeFrenchText:cleanText] isEqualToString:[engine normalizeFrenchText:original]]
+                                                     ? @"accent_or_elision"
+                                                     : @"phonetic_or_spelling")];
+    } else {
+        _pendingUndoRawInput = nil;
+        _pendingUndoCommittedOutput = nil;
+        _pendingUndoCleanWord = nil;
+    }
+    _pendingGrammarSuggestion = [engine grammarSuggestionForSentenceTokens:_recentWords];
     [self reset];
     _swallowNextSpaceAfterPunctuation = insertedTrailingSpace;
     if ([sentenceEndings containsObject:punctuation] && !preserveAbbreviationContext)
@@ -1195,7 +1278,7 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 - (void)candidateSelected:(NSAttributedString *)candidateString {
     NSString *cleanCandidate = [ConversionEngine stripCandidateAnnotation:candidateString.string];
     [self setComposedBuffer:cleanCandidate];
-    BOOL addSpace = [preference boolForKey:@"commitWordWithSpace"];
+    BOOL addSpace = ShouldCommitWordWithSpace();
     [self commitText:cleanCandidate withTrailingSpace:addSpace recordLearning:YES client:_currentClient];
 }
 
@@ -1251,9 +1334,12 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 }
 
 - (NSMenu *)menu {
+    SEL menuSel = NSSelectorFromString(@"menu");
+    if (![NSApp.delegate respondsToSelector:menuSel])
+        return nil;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-    return [NSApp.delegate performSelector:NSSelectorFromString(@"menu")];
+    return [NSApp.delegate performSelector:menuSel];
 #pragma clang diagnostic pop
 }
 

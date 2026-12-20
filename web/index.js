@@ -337,6 +337,11 @@ const assistivePausedEl = document.getElementById("assistivePaused");
 const profileNativeLangEl = document.getElementById("profileNativeLang");
 const profileFrenchLevelEl = document.getElementById("profileFrenchLevel");
 const profileRegionEl = document.getElementById("profileRegion");
+const profileDomainEl = document.getElementById("profileDomain");
+const profileStyleEl = document.getElementById("profileStyle");
+const suppressionFormEl = document.getElementById("suppressionForm");
+const suppressionRawEl = document.getElementById("suppressionRaw");
+const suppressionTargetEl = document.getElementById("suppressionTarget");
 const suppressionsBodyEl = document.getElementById("suppressionsBody");
 const suppressionsEmptyEl = document.getElementById("suppressionsEmpty");
 const learningLedgerEnabledEl = document.getElementById("learningLedgerEnabled");
@@ -356,6 +361,8 @@ async function loadPhase2And3State() {
     if (profileNativeLangEl && profile.nativeLanguage) profileNativeLangEl.value = profile.nativeLanguage;
     if (profileFrenchLevelEl && profile.frenchLevel) profileFrenchLevelEl.value = profile.frenchLevel;
     if (profileRegionEl && profile.region) profileRegionEl.value = profile.region;
+    if (profileDomainEl && profile.domain) profileDomainEl.value = profile.domain;
+    if (profileStyleEl && profile.style) profileStyleEl.value = profile.style;
 
     if (suppressionsBodyEl && suppressionsEmptyEl) {
       const items = sup.items || [];
@@ -364,61 +371,130 @@ async function loadPhase2And3State() {
       for (const item of items) {
         const tr = document.createElement("tr");
         const tdRaw = document.createElement("td");
+        const tdTarget = document.createElement("td");
         const tdAct = document.createElement("td");
         const btn = document.createElement("button");
         tdRaw.textContent = item.raw;
+        tdTarget.textContent = item.target || "—";
         btn.type = "button";
         btn.className = "icon-button";
-        btn.textContent = "Supprimer";
+        btn.textContent = I18N[currentLang]?.subDelete || "Supprimer";
+        btn.setAttribute("aria-label", `${I18N[currentLang]?.subDelete || "Supprimer"} ${item.raw}`);
         btn.addEventListener("click", async () => {
-          await requestJSON(`/suppressions/${encodeURIComponent(item.raw)}`, { method: "DELETE" });
-          await loadPhase2And3State();
+          btn.disabled = true;
+          try {
+            await requestJSON(`/suppressions/${encodeURIComponent(item.raw)}`, { method: "DELETE" });
+            setStatus(I18N[currentLang]?.deletedSub || "Suppression rule removed.");
+            await loadPhase2And3State();
+          } catch (error) {
+            setStatus(error.message);
+          } finally {
+            btn.disabled = false;
+          }
         });
         tdAct.append(btn);
-        tr.append(tdRaw, tdAct);
+        tr.append(tdRaw, tdTarget, tdAct);
         suppressionsBodyEl.append(tr);
       }
     }
     if (ledgerStatusEl) {
       ledgerStatusEl.textContent = `${ledger.count || 0} entrée(s)`;
     }
-  } catch (_) {}
+  } catch (error) {
+    setStatus(error.message);
+  }
 }
 
 async function saveProfile() {
-  await requestJSON("/profile", {
-    method: "POST",
-    body: JSON.stringify({
-      nativeLanguage: profileNativeLangEl?.value || "zh-CN",
-      frenchLevel: profileFrenchLevelEl?.value || "B1",
-      region: profileRegionEl?.value || "ch-romand",
-    }),
+  try {
+    await requestJSON("/profile", {
+      method: "POST",
+      body: JSON.stringify({
+        nativeLanguage: profileNativeLangEl?.value || "zh-CN",
+        frenchLevel: profileFrenchLevelEl?.value || "B1",
+        region: profileRegionEl?.value || "ch-romand",
+        domain: profileDomainEl?.value || "general",
+        style: profileStyleEl?.value || "natural",
+      }),
+    });
+    setStatus(I18N[currentLang]?.savedPref || "Enregistré.");
+  } catch (error) {
+    setStatus(error.message);
+  }
+}
+
+if (suppressionFormEl) {
+  suppressionFormEl.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const raw = (suppressionRawEl?.value || "").trim();
+    const target = (suppressionTargetEl?.value || "").trim();
+    if (!raw) return;
+    try {
+      await requestJSON("/suppressions", {
+        method: "POST",
+        body: JSON.stringify({ raw, target }),
+      });
+      if (suppressionRawEl) suppressionRawEl.value = "";
+      if (suppressionTargetEl) suppressionTargetEl.value = "";
+      setStatus(I18N[currentLang]?.savedSub || "Enregistré.");
+      await loadPhase2And3State();
+    } catch (error) {
+      setStatus(error.message);
+    }
   });
 }
 
 if (assistivePausedEl) {
   assistivePausedEl.addEventListener("change", async () => {
-    await requestJSON("/preference", {
-      method: "POST",
-      body: JSON.stringify({ assistivePaused: assistivePausedEl.checked }),
-    });
+    const prev = !assistivePausedEl.checked;
+    try {
+      await requestJSON("/preference", {
+        method: "POST",
+        body: JSON.stringify({ assistivePaused: assistivePausedEl.checked }),
+      });
+      setStatus(I18N[currentLang]?.savedPref || "Enregistré.");
+    } catch (error) {
+      assistivePausedEl.checked = prev;
+      setStatus(error.message);
+    }
   });
 }
 if (learningLedgerEnabledEl) {
   learningLedgerEnabledEl.addEventListener("change", async () => {
-    await requestJSON("/preference", {
-      method: "POST",
-      body: JSON.stringify({ learningLedgerEnabled: learningLedgerEnabledEl.checked }),
-    });
+    const prev = !learningLedgerEnabledEl.checked;
+    try {
+      await requestJSON("/preference", {
+        method: "POST",
+        body: JSON.stringify({ learningLedgerEnabled: learningLedgerEnabledEl.checked }),
+      });
+      setStatus(I18N[currentLang]?.savedPref || "Enregistré.");
+      await loadPhase2And3State();
+    } catch (error) {
+      learningLedgerEnabledEl.checked = prev;
+      setStatus(error.message);
+    }
   });
 }
 if (profileNativeLangEl) profileNativeLangEl.addEventListener("change", saveProfile);
 if (profileFrenchLevelEl) profileFrenchLevelEl.addEventListener("change", saveProfile);
 if (profileRegionEl) profileRegionEl.addEventListener("change", saveProfile);
+if (profileDomainEl) profileDomainEl.addEventListener("change", saveProfile);
+if (profileStyleEl) profileStyleEl.addEventListener("change", saveProfile);
 if (clearLedgerButtonEl) {
   clearLedgerButtonEl.addEventListener("click", async () => {
-    await requestJSON("/wordcloud/ledger", { method: "DELETE" });
-    await loadPhase2And3State();
+    if (!window.confirm(I18N[currentLang]?.resetConfirm || "Effacer le journal des mots corrigés ?")) {
+      return;
+    }
+    clearLedgerButtonEl.disabled = true;
+    try {
+      await requestJSON("/wordcloud/ledger", { method: "DELETE" });
+      setStatus(I18N[currentLang]?.resetDone || "Journal effacé.");
+      await loadPhase2And3State();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      clearLedgerButtonEl.disabled = false;
+    }
   });
 }
 

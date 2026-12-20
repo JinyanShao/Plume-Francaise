@@ -24,7 +24,7 @@ static BOOL IsWebServerRunningUnderXCTest(void) {
 @interface WebServer ()
 
 @property(nonatomic, strong) GCDWebServer *server;
-@property(nonatomic, readwrite) NSUInteger port;
+@property(atomic, readwrite) NSUInteger port;
 @property(atomic, strong) NSURLSessionConfiguration *updateSessionConfiguration;
 
 @end
@@ -268,10 +268,15 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                                                                                 message:@"Untrusted origin"];
                           NSDictionary *data = ((GCDWebServerDataRequest *)request).jsonObject;
                           NSString *raw = [data isKindOfClass:NSDictionary.class] ? data[@"raw"] : nil;
-                          NSString *target = [data isKindOfClass:NSDictionary.class] ? data[@"target"] : @"";
-                          if ([raw isKindOfClass:NSString.class] && raw.length > 0) {
-                              [engine addSuppressionForInput:raw target:([target isKindOfClass:NSString.class] ? target : @"")];
+                          NSString *trimmedRaw = [raw isKindOfClass:NSString.class]
+                              ? [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+                              : @"";
+                          if (trimmedRaw.length == 0) {
+                              return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_BadRequest
+                                                                                message:@"Missing suppression key"];
                           }
+                          NSString *target = [data[@"target"] isKindOfClass:NSString.class] ? data[@"target"] : @"";
+                          [engine addSuppressionForInput:trimmedRaw target:target];
                           return [GCDWebServerDataResponse responseWithJSONObject:@{@"items" : [engine allSuppressionRules] ?: @[]}];
                       }];
 
@@ -317,17 +322,21 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                           if (!RequestHasValidHost(request, weakSelf.port))
                               return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
                                                                                 message:@"Invalid host"];
+                          BOOL enabled = [preference objectForKey:LEARNING_LEDGER_ENABLED_KEY]
+                              ? [preference boolForKey:LEARNING_LEDGER_ENABLED_KEY]
+                              : YES;
                           NSString *fmt = request.query[@"format"] ?: @"json";
                           if ([fmt isEqualToString:@"csv"]) {
-                              NSString *csv = [engine exportErrorLedgerCSV] ?: @"";
+                              NSString *csv = enabled ? ([engine exportErrorLedgerCSV] ?: @"") : @"raw_input,corrected_word,error_type,count,last_seen_at\n";
                               GCDWebServerDataResponse *resp = [GCDWebServerDataResponse responseWithData:[csv dataUsingEncoding:NSUTF8StringEncoding]
                                                                                               contentType:@"text/csv; charset=utf-8"];
                               [resp setValue:@"attachment; filename=\"plume_error_ledger.csv\"" forAdditionalHeader:@"Content-Disposition"];
                               return resp;
                           }
-                          NSArray *items = [engine errorLedgerEntriesWithLimit:5000] ?: @[];
+                          NSArray *items = enabled ? ([engine errorLedgerEntriesWithLimit:5000] ?: @[]) : @[];
                           return [GCDWebServerDataResponse responseWithJSONObject:@{
                               @"source" : @"plume-francaise",
+                              @"enabled" : @(enabled),
                               @"items" : items,
                           }];
                       }];

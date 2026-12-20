@@ -131,6 +131,35 @@ section p {
   margin-top: 16px;
 }
 
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 16px;
+  background: #315fbd;
+  color: #fff;
+  text-decoration: none;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.button-link:hover {
+  background: #274f9e;
+}
+
+:focus-visible {
+  outline: 2px solid #315fbd;
+  outline-offset: 2px;
+}
+
 label span {
   display: block;
   margin-bottom: 6px;
