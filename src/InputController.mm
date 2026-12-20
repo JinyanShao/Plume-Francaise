@@ -362,6 +362,12 @@ static BOOL ShouldCommitWordWithSpace(void) {
         return;
     [self ensureCandidatesUpToDate];
     NSString *originalInput = [self originalBuffer];
+    if (originalInput.length == 0 && _pendingGrammarSuggestion != nil) {
+        [sharedCandidates updateCandidates];
+        [sharedCandidates show:kIMKLocateCandidatesBelowHint];
+        [sharedCandidates clearSelection];
+        return;
+    }
     if (_candidates.count == 0 ||
         (_candidates.count == 1 && !_autoCommitDefault && [_candidates.firstObject isEqualToString:originalInput])) {
         if ([sharedCandidates isVisible]) {
@@ -593,6 +599,9 @@ static BOOL ShouldCommitWordWithSpace(void) {
     }
     _pendingGrammarSuggestion = [engine grammarSuggestionForSentenceTokens:_recentWords];
     [self reset];
+    if (_pendingGrammarSuggestion != nil) {
+        [self refreshCandidateWindow];
+    }
 }
 
 - (void)commitText:(NSString *)text
@@ -1253,6 +1262,13 @@ static BOOL ShouldCommitWordWithSpace(void) {
 
 - (NSArray *)candidates:(id)sender {
     [self ensureCandidatesUpToDate];
+    if ([self originalBuffer].length == 0 && _pendingGrammarSuggestion != nil && sender != nil) {
+        NSString *hint = [NSString stringWithFormat:@"Tab ⇥ %@%@%@",
+                          _pendingGrammarSuggestion[@"suggestion"] ?: @"",
+                          PlumeCandidateAnnotationSeparator,
+                          _pendingGrammarSuggestion[@"reason"] ?: @""];
+        return @[ hint ];
+    }
     if (sender != nil) {
         return [engine annotatedDisplayCandidatesForCandidates:_candidates
                                                  originalInput:[self originalBuffer]

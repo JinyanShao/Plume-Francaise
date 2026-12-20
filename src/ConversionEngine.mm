@@ -2157,24 +2157,39 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
             score += ContextLMLogScore(c2Utf8, c1Utf8, entry.normUtf8, entry.posMask,
                                        bigramMap.get(), trigramMap.get(), posTransMap.get());
 
-            // Phase 2: Scene & Regional Profile weighting
+            // Phase 2: Scene, Style, Domain & Regional Profile weighting
             PlumeInputScene scene = self.activeScene;
+            NSDictionary<NSString *, NSString *> *profile = [self userProfile];
+            NSString *style = profile[@"style"] ?: @"natural";
+            NSString *domain = profile[@"domain"] ?: @"general";
+            NSString *region = profile[@"region"] ?: @"ch-romand";
             if (isPhraseCandidate) {
-                if (scene == PlumeInputSceneChat)
+                if (scene == PlumeInputSceneChat || [style isEqualToString:@"casual"])
                     score += 1.2;
-                else if (scene == PlumeInputSceneMailDocs)
+                else if (scene == PlumeInputSceneMailDocs || [style isEqualToString:@"formal"])
                     score -= 1.0;
             }
             if (learnerMode) {
                 static NSSet *romandWords;
-                static dispatch_once_t rmOnce;
-                dispatch_once(&rmOnce, ^{
-                    romandWords = [NSSet setWithArray:@[ @"septante", @"huitante", @"nonante", @"dejeuner", @"diner", @"souper", @"natel", @"panosse" ]];
+                static NSSet *techDomainWords;
+                static NSSet *businessDomainWords;
+                static NSSet *academicDomainWords;
+                static dispatch_once_t profOnce;
+                dispatch_once(&profOnce, ^{
+                    romandWords = [NSSet setWithArray:@[ @"septante", @"huitante", @"nonante", @"dejeuner", @"diner", @"souper", @"natel", @"panosse", @"salutations" ]];
+                    techDomainWords = [NSSet setWithArray:@[ @"serveur", @"deploiement", @"requete", @"donnees", @"systeme", @"interface", @"version", @"fichier", @"reseau", @"application" ]];
+                    businessDomainWords = [NSSet setWithArray:@[ @"reunion", @"rendez-vous", @"facture", @"devis", @"contrat", @"disponibilite", @"disponible", @"retour", @"cordialement", @"salutations" ]];
+                    academicDomainWords = [NSSet setWithArray:@[ @"hypothese", @"analyse", @"methode", @"recherche", @"resultat", @"conclusion", @"reference", @"chapitre", @"theorie", @"experience" ]];
                 });
-                if ([romandWords containsObject:candidateNormalized]) {
-                    NSString *region = [self userProfile][@"region"];
-                    if ([region isEqualToString:@"ch-romand"])
-                        score += 1.5;
+                if ([region isEqualToString:@"ch-romand"] && [romandWords containsObject:candidateNormalized]) {
+                    score += 1.5;
+                }
+                if ([domain isEqualToString:@"tech"] && [techDomainWords containsObject:candidateNormalized]) {
+                    score += 1.2;
+                } else if ([domain isEqualToString:@"business"] && [businessDomainWords containsObject:candidateNormalized]) {
+                    score += 1.2;
+                } else if ([domain isEqualToString:@"academic"] && [academicDomainWords containsObject:candidateNormalized]) {
+                    score += 1.2;
                 }
             }
 
@@ -2722,18 +2737,27 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
 
     __block NSString *shorthandExpansion = nil;
     if (learnerMode) {
-        [_frenchDbQueue inDatabase:^(FMDatabase *db) {
-            FMResultSet *res = [db executeQuery:@"SELECT expansion FROM french_shorthands WHERE key = ? LIMIT 1", normalized];
-            if ([res next])
-                shorthandExpansion = [res stringForColumn:@"expansion"];
-            [res close];
-        }];
-        if ([normalized isEqualToString:@"dsl"] &&
-            [[preference stringForKey:@"genderAgreement"] isEqualToString:@"feminine"]) {
-            shorthandExpansion = @"désolée";
-        }
-        if (shorthandExpansion.length > 0) {
-            shorthandExpansion = [self candidate:shorthandExpansion matchingCaseOfInput:originalInput];
+        NSString *userStyle = [self userProfile][@"style"] ?: @"natural";
+        BOOL isFormalContext = (self.activeScene == PlumeInputSceneMailDocs || [userStyle isEqualToString:@"formal"]);
+        static NSSet *casualOnlyShorthands;
+        static dispatch_once_t casOnce;
+        dispatch_once(&casOnce, ^{
+            casualOnlyShorthands = [NSSet setWithArray:@[ @"tkt", @"stp" ]];
+        });
+        if (!(isFormalContext && [casualOnlyShorthands containsObject:normalized])) {
+            [[self currentFrenchDatabaseQueue] inDatabase:^(FMDatabase *db) {
+                FMResultSet *res = [db executeQuery:@"SELECT expansion FROM french_shorthands WHERE key = ? LIMIT 1", normalized];
+                if ([res next])
+                    shorthandExpansion = [res stringForColumn:@"expansion"];
+                [res close];
+            }];
+            if ([normalized isEqualToString:@"dsl"] &&
+                [[preference stringForKey:@"genderAgreement"] isEqualToString:@"feminine"]) {
+                shorthandExpansion = @"désolée";
+            }
+            if (shorthandExpansion.length > 0) {
+                shorthandExpansion = [self candidate:shorthandExpansion matchingCaseOfInput:originalInput];
+            }
         }
     }
 
