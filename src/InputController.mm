@@ -50,9 +50,18 @@ static BOOL IsTechnicalLiteralPunctuation(NSString *punctuation) {
     static NSSet *technical;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        technical = [NSSet setWithArray:@[ @"@", @"/", @"\\", @"_", @"~", @"+", @"=", @"*", @"<", @">", @"|", @"^" ]];
+        technical = [NSSet setWithArray:@[ @"@", @"/", @"\\", @"_", @"~", @"+", @"=", @"*", @"<", @">", @"|", @"^", @"{", @"}", @"&" ]];
     });
     return [technical containsObject:punctuation];
+}
+
+static BOOL IsClosingDelimiter(NSString *punctuation) {
+    static NSSet *closers;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        closers = [NSSet setWithArray:@[ @")", @"]", @"}", @"\"", @"»" ]];
+    });
+    return [closers containsObject:punctuation];
 }
 
 static BOOL IsURISchemeOrHostPrefix(NSString *input) {
@@ -370,6 +379,8 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
         _candidates = [NSMutableArray arrayWithArray:list];
         _autoCommitDefault = autoCommit;
         _candidatesSnapshotInput = [originalInput copy];
+        _currentCandidateIndex = 1;
+        _hasNavigatedCandidates = NO;
     }
 }
 
@@ -394,8 +405,7 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
                                    trailingSuffix:(NSString *)trailingSuffix
                                            client:(id)targetClient {
     if (_lastCommittedSurfaceWord.length == 0 || _lastCommittedRawOutput.length == 0 ||
-        ![_lastCommittedRawOutput hasSuffix:@" "] || !targetClient ||
-        ![targetClient respondsToSelector:@selector(selectedRange)]) {
+        ![_lastCommittedRawOutput hasSuffix:@" "] || !targetClient) {
         return NO;
     }
 
@@ -406,24 +416,70 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     if (!correction)
         return NO;
 
-    // Clear active preedit first so selectedRange sits right after _lastCommittedRawOutput.
-    if ([targetClient respondsToSelector:@selector(setMarkedText:selectionRange:replacementRange:)]) {
-        [targetClient setMarkedText:@""
-                     selectionRange:NSMakeRange(0, 0)
-                   replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+    NSUInteger prevLen = _lastCommittedRawOutput.length;
+    BOOL supportsStringFromRange = [targetClient respondsToSelector:@selector(stringFromRange:actualRange:)];
+    NSRange replaceRange = NSMakeRange(NSNotFound, 0);
+
+    // 1. Prefer markedRange atomic replacement when available so we verify _lastCommittedRawOutput
+    // and replace both the preceding article and active marked text in one insertText call.
+    BOOL usedMarkedRange = NO;
+    if ([targetClient respondsToSelector:@selector(markedRange)]) {
+        NSRange marked = [targetClient markedRange];
+        if (marked.location != NSNotFound && marked.location >= prevLen) {
+            NSRange prevRange = NSMakeRange(marked.location - prevLen, prevLen);
+            if (supportsStringFromRange) {
+                NSRange actual = NSMakeRange(0, 0);
+                NSString *precedingText = [targetClient stringFromRange:prevRange actualRange:&actual];
+                if (!precedingText || ![precedingText isEqualToString:_lastCommittedRawOutput]) {
+                    return NO;
+                }
+            }
+            replaceRange = NSMakeRange(prevRange.location, prevLen + marked.length);
+            usedMarkedRange = YES;
+        }
     }
 
-    NSRange sel = [targetClient selectedRange];
-    NSUInteger prevLen = _lastCommittedRawOutput.length;
-    if (sel.location == NSNotFound || sel.location < prevLen)
-        return NO;
-
-    NSRange replaceRange = NSMakeRange(sel.location - prevLen, prevLen);
-    if ([targetClient respondsToSelector:@selector(stringFromRange:actualRange:)]) {
-        NSRange actual = NSMakeRange(0, 0);
-        NSString *precedingText = [targetClient stringFromRange:replaceRange actualRange:&actual];
-        if (precedingText && ![precedingText isEqualToString:_lastCommittedRawOutput]) {
+    // 2. Fallback when markedRange is unavailable or NSNotFound: clear marked text first,
+    // then verify selectedRange and preceding text.
+    if (!usedMarkedRange) {
+        if (![targetClient respondsToSelector:@selector(selectedRange)]) {
             return NO;
+        }
+
+        if ([targetClient respondsToSelector:@selector(setMarkedText:selectionRange:replacementRange:)]) {
+            [targetClient setMarkedText:@""
+                         selectionRange:NSMakeRange(0, 0)
+                       replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+        }
+
+        NSRange sel = [targetClient selectedRange];
+        if (sel.location == NSNotFound || sel.location < prevLen) {
+            return NO;
+        }
+
+        NSRange candidateRange = NSMakeRange(sel.location - prevLen, prevLen);
+        if (supportsStringFromRange) {
+            NSRange actual = NSMakeRange(0, 0);
+            NSString *precedingText = [targetClient stringFromRange:candidateRange actualRange:&actual];
+            if (precedingText && [precedingText isEqualToString:_lastCommittedRawOutput]) {
+                replaceRange = candidateRange;
+            } else if (original.length > 0 && sel.location >= prevLen + original.length) {
+                // Handle stale selectedRange that still includes un-cleared preedit length.
+                NSRange stalePrevRange = NSMakeRange(sel.location - original.length - prevLen, prevLen);
+                NSRange stalePreeditRange = NSMakeRange(sel.location - original.length, original.length);
+                NSString *stalePrevText = [targetClient stringFromRange:stalePrevRange actualRange:&actual];
+                NSString *stalePreeditText = [targetClient stringFromRange:stalePreeditRange actualRange:&actual];
+                if (stalePrevText && [stalePrevText isEqualToString:_lastCommittedRawOutput] &&
+                    stalePreeditText && [stalePreeditText isEqualToString:original]) {
+                    replaceRange = NSMakeRange(stalePrevRange.location, prevLen + original.length);
+                } else {
+                    return NO;
+                }
+            } else {
+                return NO;
+            }
+        } else {
+            replaceRange = candidateRange;
         }
     }
 
@@ -442,9 +498,10 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 }
 
 - (void)commitText:(NSString *)text
-    withTrailingSpace:(BOOL)addSpace
-       recordLearning:(BOOL)recordLearning
-               client:(id)sender {
+         withTrailingSpace:(BOOL)addSpace
+            recordLearning:(BOOL)recordLearning
+    allowArticleCorrection:(BOOL)allowArticleCorrection
+                    client:(id)sender {
     NSString *original = [self originalBuffer];
     NSString *cleanText = [ConversionEngine stripCandidateAnnotation:text];
     if (cleanText.length == 0)
@@ -465,7 +522,7 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     }
 
     id targetClient = sender ?: _currentClient ?: [self client];
-    if (_recentDirectDigits.length == 0 && !isReverseLookup &&
+    if (allowArticleCorrection && _recentDirectDigits.length == 0 && !isReverseLookup &&
         [self tryApplyPrecedingArticleCorrectionForWord:cleanText
                                           originalInput:original
                                          trailingSuffix:trailingSpace
@@ -473,6 +530,7 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
         _recentDirectDigits = nil;
         _deadKeyState = 0;
         _swallowNextSpaceAfterPunctuation = NO;
+        _sawTechnicalCharInSegment = NO;
         [self reset];
         return;
     }
@@ -487,10 +545,22 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     _recentDirectDigits = nil;
     _deadKeyState = 0;
     _swallowNextSpaceAfterPunctuation = NO;
+    _sawTechnicalCharInSegment = NO;
     [targetClient insertText:output replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
     _lastCommittedSurfaceWord = [cleanText copy];
     _lastCommittedRawOutput = [output copy];
     [self reset];
+}
+
+- (void)commitText:(NSString *)text
+    withTrailingSpace:(BOOL)addSpace
+       recordLearning:(BOOL)recordLearning
+               client:(id)sender {
+    [self commitText:text
+        withTrailingSpace:addSpace
+           recordLearning:recordLearning
+   allowArticleCorrection:YES
+                   client:sender];
 }
 
 - (BOOL)onKeyEvent:(NSEvent *)event client:(id)sender {
@@ -518,6 +588,12 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 
     if (keyCode == KEY_SPACE) {
         if (hasBufferedText) {
+            if (_inTechnicalLine) {
+                BOOL addSpace = [preference boolForKey:@"commitWordWithSpace"];
+                [self commitText:[self originalBuffer] withTrailingSpace:addSpace recordLearning:NO allowArticleCorrection:NO client:sender];
+                _inTechnicalLine = YES;
+                return YES;
+            }
             BOOL shouldLearn = NO;
             NSString *target = [self resolvedTextForAutoCommitWithLearning:&shouldLearn];
             BOOL addSpace = [preference boolForKey:@"commitWordWithSpace"];
@@ -528,6 +604,9 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
         if (_swallowNextSpaceAfterPunctuation) {
             _swallowNextSpaceAfterPunctuation = NO;
             return YES;
+        }
+        if (_lastCommittedRawOutput.length > 0 && ![_lastCommittedRawOutput hasSuffix:@" "]) {
+            _lastCommittedRawOutput = [_lastCommittedRawOutput stringByAppendingString:@" "];
         }
         return NO;
     }
@@ -543,10 +622,19 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
             }
             if (_hasNavigatedCandidates && [self composedBuffer].length > 0) {
                 [self commitText:[self composedBuffer] withTrailingSpace:NO recordLearning:YES client:sender];
-            } else {
-                [self commitText:[self originalBuffer] withTrailingSpace:NO recordLearning:NO client:sender];
+                return YES;
             }
-            return YES;
+            if ([bufferedText hasPrefix:@"?"] && bufferedText.length > 1) {
+                BOOL shouldLearn = NO;
+                NSString *target = [self resolvedTextForAutoCommitWithLearning:&shouldLearn];
+                if (_autoCommitDefault && _candidates.count > 0) {
+                    [self commitText:target withTrailingSpace:NO recordLearning:NO allowArticleCorrection:NO client:sender];
+                    return YES;
+                }
+            }
+            [self commitText:[self originalBuffer] withTrailingSpace:NO recordLearning:NO allowArticleCorrection:NO client:sender];
+            [self resetContext];
+            return NO;
         }
         _recentDirectDigits = nil;
         [self resetContext];
@@ -585,6 +673,9 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
                     [sharedCandidates moveDown:self];
                     _currentCandidateIndex = MIN(2, (NSInteger)_candidates.count);
                 } else {
+                    if ([self ownsSharedCandidates]) {
+                        [sharedCandidates moveDown:self];
+                    }
                     _currentCandidateIndex = 1;
                     if (_candidates.count > 0) {
                         [self setComposedBuffer:_candidates.firstObject];
@@ -624,8 +715,7 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
         _recentDirectDigits = nil;
         if (hasBufferedText) {
             [self commitComposition:sender];
-        }
-        if (keyCode != KEY_TAB) {
+        } else if (keyCode != KEY_TAB) {
             [self resetContext];
         }
         return NO;
@@ -674,7 +764,7 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
             return YES;
         }
 
-        if (isCandidatesVisible) {
+        if (isCandidatesVisible && (_hasNavigatedCandidates || [bufferedText hasPrefix:@"?"])) {
             [self ensureCandidatesUpToDate];
             NSInteger pressedNumber = characters.integerValue;
             NSInteger pageSize = 9;
@@ -719,10 +809,36 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 
     if ([[NSCharacterSet punctuationCharacterSet] characterIsMember:ch] ||
         [[NSCharacterSet symbolCharacterSet] characterIsMember:ch]) {
+        BOOL wasSwallowSpace = _swallowNextSpaceAfterPunctuation;
         _swallowNextSpaceAfterPunctuation = NO;
+        if (IsTechnicalLiteralPunctuation(characters)) {
+            _sawTechnicalCharInSegment = YES;
+            _inTechnicalLine = YES;
+        }
         if (hasBufferedText) {
             [self commitFrenchPunctuation:characters client:sender];
             return YES;
+        }
+        if (wasSwallowSpace && IsClosingDelimiter(characters) && sender &&
+            [sender respondsToSelector:@selector(selectedRange)] &&
+            [sender respondsToSelector:@selector(stringFromRange:actualRange:)]) {
+            NSRange sel = [sender selectedRange];
+            if (sel.location != NSNotFound && sel.location >= 1) {
+                NSRange prevSpaceRange = NSMakeRange(sel.location - 1, 1);
+                NSRange actual = NSMakeRange(0, 0);
+                NSString *prevChar = [sender stringFromRange:prevSpaceRange actualRange:&actual];
+                if ([prevChar isEqualToString:@" "]) {
+                    [sender insertText:characters replacementRange:prevSpaceRange];
+                    _recentDirectDigits = nil;
+                    _lastCommittedRawOutput = nil;
+                    return YES;
+                }
+            }
+        }
+        if ([characters isEqualToString:@";"] && (_sawTechnicalCharInSegment || _inTechnicalLine)) {
+            _sawTechnicalCharInSegment = NO;
+            _recentDirectDigits = nil;
+            return NO;
         }
         _recentDirectDigits = nil;
     }
@@ -738,9 +854,14 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 
 - (void)commitFrenchPunctuation:(NSString *)punctuation client:(id)sender {
     NSString *original = [self originalBuffer];
+    BOOL isTechnicalPunct = [punctuation isEqualToString:@";"] ||
+                            [punctuation isEqualToString:@":"] ||
+                            [punctuation isEqualToString:@"?"] ||
+                            [punctuation isEqualToString:@"!"];
     BOOL isTechnical = IsTechnicalLiteralPunctuation(punctuation) ||
                        HasMixedInternalCamelCase(original) ||
-                       ([punctuation isEqualToString:@":"] && IsURISchemeOrHostPrefix(original));
+                       ([punctuation isEqualToString:@":"] && IsURISchemeOrHostPrefix(original)) ||
+                       (isTechnicalPunct && (_sawTechnicalCharInSegment || _inTechnicalLine));
 
     BOOL shouldLearn = NO;
     NSString *text = nil;
@@ -769,7 +890,14 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     BOOL preserveAbbreviationContext = [punctuation isEqualToString:@"."] && IsNonSentenceEndingAbbreviation(cleanText);
 
     NSString *punctSuffix = punctuation;
-    if (!isTechnical && [spacedPunctuation containsObject:punctuation] && ![original isEqualToString:@"?"]) {
+    BOOL useFrenchSpacing = !isTechnical &&
+                            [spacedPunctuation containsObject:punctuation] &&
+                            ![original isEqualToString:@"?"] &&
+                            (_hasNavigatedCandidates || [engine shouldUseFrenchTypographicSpacingForWord:cleanText context:[self recentContext]]);
+    if ([cleanText hasSuffix:punctuation]) {
+        punctSuffix = [punctuation isEqualToString:@","] ? @" " : @"";
+        insertedTrailingSpace = [punctuation isEqualToString:@","];
+    } else if (useFrenchSpacing) {
         punctSuffix = [NSString stringWithFormat:@"\u202F%@ ", punctuation];
         insertedTrailingSpace = YES;
     } else if ([punctuation isEqualToString:@","]) {
@@ -778,6 +906,12 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     }
 
     _recentDirectDigits = nil;
+    if (IsTechnicalLiteralPunctuation(punctuation)) {
+        _sawTechnicalCharInSegment = YES;
+        _inTechnicalLine = YES;
+    } else if (![punctuation isEqualToString:@"."]) {
+        _sawTechnicalCharInSegment = NO;
+    }
     id targetClient = sender ?: _currentClient ?: [self client];
     if (!isTechnical && ![original hasPrefix:@"?"] &&
         [self tryApplyPrecedingArticleCorrectionForWord:cleanText
@@ -864,6 +998,8 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
     _recentDirectDigits = nil;
     _lastCommittedSurfaceWord = nil;
     _lastCommittedRawOutput = nil;
+    _sawTechnicalCharInSegment = NO;
+    _inTechnicalLine = NO;
 }
 
 - (NSString *)recentContext {
@@ -972,8 +1108,6 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 
 - (NSArray *)candidates:(id)sender {
     [self ensureCandidatesUpToDate];
-    _currentCandidateIndex = 1;
-    _hasNavigatedCandidates = NO;
     if (sender != nil) {
         return [engine annotatedDisplayCandidatesForCandidates:_candidates
                                                  originalInput:[self originalBuffer]
@@ -1024,7 +1158,11 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 
     _currentCandidateIndex = 1;
     _deadKeyState = 0;
+    _hasNavigatedCandidates = NO;
+    _autoCommitDefault = NO;
     _swallowNextSpaceAfterPunctuation = NO;
+    _sawTechnicalCharInSegment = NO;
+    _inTechnicalLine = NO;
     if (!_candidates)
         _candidates = [[NSMutableArray alloc] init];
     if (!_recentWords)
@@ -1032,7 +1170,7 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 
     if (![preference boolForKey:@"hasShownOnboarding"]) {
         [preference setBool:YES forKey:@"hasShownOnboarding"];
-        [self showIMEPreferences:sender];
+        [self showOnboardingBanner];
     }
 }
 
@@ -1041,7 +1179,7 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
         [self commitComposition:(sender ?: _currentClient)];
     }
     [self reset];
-    _recentDirectDigits = nil;
+    [self resetContext];
     if (sActiveController == self) {
         sActiveController = nil;
     }
@@ -1052,6 +1190,85 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
     return [NSApp.delegate performSelector:NSSelectorFromString(@"menu")];
 #pragma clang diagnostic pop
+}
+
+static NSPanel *sOnboardingPanel = nil;
+
+- (void)dismissOnboardingBanner {
+    [sOnboardingPanel orderOut:nil];
+    sOnboardingPanel = nil;
+}
+
+- (void)openPreferencesFromBanner:(id)sender {
+    [self dismissOnboardingBanner];
+    [self showIMEPreferences:sender];
+}
+
+- (void)showOnboardingBanner {
+    if (NSClassFromString(@"XCTestCase") != nil)
+        return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self dismissOnboardingBanner];
+        NSScreen *screen = [NSScreen mainScreen] ?: NSScreen.screens.firstObject;
+        if (!screen)
+            return;
+        NSRect visible = screen.visibleFrame;
+        CGFloat width = 390;
+        CGFloat height = 104;
+        NSRect frame = NSMakeRect(NSMaxX(visible) - width - 18, NSMaxY(visible) - height - 18, width, height);
+
+        NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame
+                                                    styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                                                      backing:NSBackingStoreBuffered
+                                                        defer:NO];
+        panel.level = NSFloatingWindowLevel;
+        panel.opaque = NO;
+        panel.backgroundColor = [NSColor clearColor];
+        panel.hasShadow = YES;
+        panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorTransient;
+
+        NSVisualEffectView *bg = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+        bg.material = NSVisualEffectMaterialPopover;
+        bg.state = NSVisualEffectStateActive;
+        bg.wantsLayer = YES;
+        bg.layer.cornerRadius = 12;
+        bg.layer.masksToBounds = YES;
+
+        NSTextField *title = [NSTextField labelWithString:@"Plume Française — Astuces / Quick Tips"];
+        title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+        title.frame = NSMakeRect(14, 74, width - 50, 18);
+
+        NSTextField *body = [NSTextField wrappingLabelWithString:@"Space: accents & auto-fix  •  Return: raw text / newline\n↑↓ then 1–9: select candidate  •  ?word: offline lookup"];
+        body.font = [NSFont systemFontOfSize:11.5];
+        body.textColor = [NSColor secondaryLabelColor];
+        body.frame = NSMakeRect(14, 36, width - 28, 34);
+
+        NSButton *prefsBtn = [NSButton buttonWithTitle:@"Préférences / Preferences"
+                                                target:self
+                                                action:@selector(openPreferencesFromBanner:)];
+        prefsBtn.bezelStyle = NSBezelStyleRounded;
+        prefsBtn.controlSize = NSControlSizeSmall;
+        prefsBtn.frame = NSMakeRect(12, 8, 178, 22);
+
+        NSButton *closeBtn = [NSButton buttonWithTitle:@"×" target:self action:@selector(dismissOnboardingBanner)];
+        closeBtn.bordered = NO;
+        closeBtn.font = [NSFont systemFontOfSize:15 weight:NSFontWeightMedium];
+        closeBtn.frame = NSMakeRect(width - 30, 72, 22, 22);
+
+        [bg addSubview:title];
+        [bg addSubview:body];
+        [bg addSubview:prefsBtn];
+        [bg addSubview:closeBtn];
+        panel.contentView = bg;
+        [panel orderFrontRegardless];
+        sOnboardingPanel = panel;
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (sOnboardingPanel == panel) {
+                [self dismissOnboardingBanner];
+            }
+        });
+    });
 }
 
 - (void)showIMEPreferences:(id)sender {

@@ -28,6 +28,33 @@ header {
   margin-bottom: 28px;
 }
 
+.header-copy {
+  flex: 1;
+}
+
+.lang-switch {
+  display: inline-flex;
+  border: 1px solid #d9dee7;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.lang-btn {
+  border: 0;
+  background: transparent;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475467;
+  cursor: pointer;
+}
+
+.lang-btn.active {
+  background: #315fbd;
+  color: #fff;
+}
+
 header img {
   width: 64px;
   height: 64px;
@@ -223,9 +250,17 @@ tr:last-child td {
 }
 
 #status {
-  min-height: 20px;
-  color: #315fbd;
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  margin: 0;
+  padding: 10px 14px;
+  background: #1d2430;
+  color: #fff;
+  border-radius: 8px;
   font-size: 13px;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.16);
+  z-index: 50;
 }
 
 .sr-only {

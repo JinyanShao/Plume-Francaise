@@ -11,128 +11,132 @@
   <main>
     <header>
       <img src="icon.png" alt="" width="64" height="64">
-      <div>
+      <div class="header-copy">
         <p class="eyebrow">Plume Française</p>
-        <h1>Préférences</h1>
+        <h1 data-i18n="pageTitle">Préférences</h1>
+      </div>
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button type="button" class="lang-btn" data-lang="fr">FR</button>
+        <button type="button" class="lang-btn" data-lang="en">EN</button>
       </div>
     </header>
 
     <section aria-labelledby="usage-title">
       <div>
-        <h2 id="usage-title">Mode d'emploi</h2>
-        <p>Commencez à taper après avoir sélectionné Plume Française dans le menu de saisie. La fenêtre des candidats se met à jour au fur et à mesure.</p>
+        <h2 id="usage-title" data-i18n="usageTitle">Mode d'emploi</h2>
+        <p data-i18n="usageIntro">Commencez à taper après avoir sélectionné Plume Française dans le menu de saisie. La fenêtre des candidats se met à jour au fur et à mesure.</p>
       </div>
       <ul class="usage-list">
-        <li><strong>Espace</strong> — complète automatiquement les accents, élisions et accords reconnus (sans déformer les mots inconnus ou anglais), ou valide le candidat choisi.</li>
-        <li><strong>Retour</strong> — insère le texte exactement tel qu'il a été tapé (pratique pour l'anglais, le code ou les noms propres), ou valide sans espace un candidat parcouru aux flèches.</li>
-        <li><strong>&uarr; / &darr;</strong> et <strong>1&ndash;9</strong> — parcourir ou choisir directement un candidat de la page actuelle.</li>
-        <li><strong>Échap</strong> — annuler uniquement la composition en cours.</li>
-        <li>Taper <code>;</code>, <code>:</code>, <code>!</code> ou <code>?</code> après un mot applique automatiquement l'espacement typographique français (sans couper les URL ni les noms de fichiers).</li>
-        <li><strong>Recherche hors-ligne <code>?mot</code></strong> — tapez <code>?deadline</code>, <code>?yuyue</code> ou <code>?预约</code> pour trouver l'expression française correspondante 100&nbsp;% localement, sans réseau.</li>
+        <li data-i18n-html="usageSpace"><strong>Espace</strong> — complète automatiquement les accents, élisions et accords reconnus (sans déformer les mots inconnus ou anglais), ou valide le candidat choisi.</li>
+        <li data-i18n-html="usageReturn"><strong>Retour</strong> — insère le texte exactement tel qu'il a été tapé et laisse la touche Retour agir normalement (sauf si vous avez sélectionné un candidat aux flèches ou une recherche <code>?mot</code>).</li>
+        <li data-i18n-html="usageArrows"><strong>&uarr; / &darr;</strong> et <strong>1&ndash;9</strong> — parcourir les candidats aux flèches puis valider au clavier.</li>
+        <li data-i18n-html="usageEsc"><strong>Échap</strong> — annuler uniquement la composition en cours.</li>
+        <li data-i18n-html="usagePunct">Taper <code>;</code>, <code>:</code>, <code>!</code> ou <code>?</code> après un mot français applique automatiquement l'espacement typographique français (sans couper les URL ni le code).</li>
+        <li data-i18n-html="usageLookup"><strong>Recherche hors-ligne <code>?mot</code></strong> — tapez <code>?deadline</code>, <code>?yuyue</code> ou <code>?预约</code> pour trouver l'expression française correspondante 100&nbsp;% localement, sans réseau.</li>
       </ul>
     </section>
 
     <section aria-labelledby="typing-title">
       <div>
-        <h2 id="typing-title">Saisie et clavier</h2>
-        <p>Choisissez la disposition physique de votre clavier et le comportement de la barre d'espace.</p>
+        <h2 id="typing-title" data-i18n="typingTitle">Saisie et clavier</h2>
+        <p data-i18n="typingIntro">Choisissez la disposition physique de votre clavier et le comportement de la barre d'espace.</p>
       </div>
       <label class="field-block">
-        <span>Disposition du clavier</span>
+        <span data-i18n="layoutLabel">Disposition du clavier</span>
         <select id="keyboardLayout">
-          <option value="us">QWERTY (US — recommandé pour taper sans accents)</option>
-          <option value="french">AZERTY (Français — Mac)</option>
-          <option value="french-pc">AZERTY (Français — PC)</option>
-          <option value="swiss-french">QWERTZ (Suisse)</option>
-          <option value="canadian-french">QWERTY (Canada)</option>
-          <option value="system">Clavier actuel du système</option>
+          <option value="us" data-i18n="layoutUS">QWERTY (US — recommandé pour taper sans accents)</option>
+          <option value="french" data-i18n="layoutFR">AZERTY (Français — Mac)</option>
+          <option value="french-pc" data-i18n="layoutFRPC">AZERTY (Français — PC)</option>
+          <option value="swiss-french" data-i18n="layoutCH">QWERTZ (Suisse)</option>
+          <option value="canadian-french" data-i18n="layoutCA">QWERTY (Canada)</option>
+          <option value="system" data-i18n="layoutSys">Clavier actuel du système</option>
         </select>
       </label>
       <label class="toggle">
         <input id="commitWordWithSpace" type="checkbox">
         <span>
-          <strong>Valider le mot avec Espace</strong>
-          <small>Ajoute un espace après avoir validé le mot actuel avec Espace ou une touche 1–9.</small>
+          <strong data-i18n="spaceToggleTitle">Valider le mot avec Espace</strong>
+          <small data-i18n="spaceToggleDesc">Ajoute un espace après avoir validé le mot actuel avec Espace ou une touche 1–9.</small>
         </span>
       </label>
       <label class="toggle">
         <input id="learnerMode" type="checkbox">
         <span>
-          <strong>Mode d'aide (Apprenant)</strong>
-          <small>Active la conjugaison directe depuis l'infinitif (<code>je vouloir</code> &rarr; <code>veux</code> / <code>voudrais</code>), le sauvetage phonétique, la correction automatique de l'article selon le genre (<code>la probleme</code> &rarr; <code>le problème</code>), les étiquettes grammaticales et les abréviations courantes (<code>cdlt</code>, <code>cad</code>, <code>qqc</code>).</small>
+          <strong data-i18n="learnerToggleTitle">Mode d'aide (Apprenant)</strong>
+          <small data-i18n-html="learnerToggleDesc">Active la conjugaison directe depuis l'infinitif (<code>je vouloir</code> &rarr; <code>veux</code> / <code>voudrais</code>), le sauvetage phonétique, la correction automatique de l'article selon le genre (<code>la probleme</code> &rarr; <code>le problème</code>), les étiquettes grammaticales et les abréviations courantes (<code>cdlt</code>, <code>cad</code>, <code>qqc</code>).</small>
         </span>
       </label>
     </section>
 
     <section aria-labelledby="grammar-title">
       <div>
-        <h2 id="grammar-title">Grammaire</h2>
-        <p>Les règles d'accord du français dépendent de votre propre genre lorsque vous êtes le sujet (par exemple <code>je suis allé</code> contre <code>je suis allée</code>). Cela ne change les suggestions que pour « je », « tu » et « on » dans les temps composés formés avec être — tout le reste n'est pas concerné.</p>
+        <h2 id="grammar-title" data-i18n="grammarTitle">Grammaire</h2>
+        <p data-i18n-html="grammarIntro">Les règles d'accord du français dépendent de votre propre genre lorsque vous êtes le sujet (par exemple <code>je suis allé</code> contre <code>je suis allée</code>). Cela ne change les suggestions que pour « je », « tu » et « on » dans les temps composés formés avec être — tout le reste n'est pas concerné.</p>
       </div>
       <label class="field-block">
-        <span>Votre genre, pour l'accord</span>
+        <span data-i18n="genderLabel">Votre genre, pour l'accord</span>
         <select id="genderAgreement">
-          <option value="unspecified">Non précisé (formes masculines par défaut)</option>
-          <option value="masculine">Masculin</option>
-          <option value="feminine">Féminin</option>
+          <option value="unspecified" data-i18n="genderUnspecified">Non précisé (formes masculines par défaut)</option>
+          <option value="masculine" data-i18n="genderMasculine">Masculin</option>
+          <option value="feminine" data-i18n="genderFeminine">Féminin</option>
         </select>
       </label>
     </section>
 
     <section aria-labelledby="substitutions-title">
       <div>
-        <h2 id="substitutions-title">Substitutions personnelles</h2>
-        <p>Ajoutez des mots ou expressions que Plume Française doit suggérer localement sur ce Mac.</p>
+        <h2 id="substitutions-title" data-i18n="subTitle">Substitutions personnelles</h2>
+        <p data-i18n="subIntro">Ajoutez des mots ou expressions que Plume Française doit suggérer localement sur ce Mac.</p>
       </div>
 
       <form id="substitutionForm" class="substitution-form">
         <label>
-          <span>Entrée</span>
+          <span data-i18n="subKeyLabel">Entrée</span>
           <input id="substitutionKey" name="key" autocomplete="off" required>
         </label>
         <label>
-          <span>Suggestion</span>
+          <span data-i18n="subValueLabel">Suggestion</span>
           <input id="substitutionValue" name="value" autocomplete="off" required>
         </label>
-        <button type="submit">Ajouter</button>
+        <button type="submit" data-i18n="subAddBtn">Ajouter</button>
       </form>
 
       <table>
         <thead>
           <tr>
-            <th>Entrée</th>
-            <th>Suggestion</th>
+            <th data-i18n="subKeyCol">Entrée</th>
+            <th data-i18n="subValueCol">Suggestion</th>
             <th><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody id="substitutions"></tbody>
       </table>
-      <p id="emptyState" class="empty">Aucune substitution personnelle pour le moment.</p>
+      <p id="emptyState" class="empty" data-i18n="subEmpty">Aucune substitution personnelle pour le moment.</p>
     </section>
 
     <section aria-labelledby="learning-title">
       <div>
-        <h2 id="learning-title">Apprentissage personnel</h2>
-        <p>Plume Française retient uniquement les candidats que vous sélectionnez explicitement (aux flèches ou avec 1–9) au moins deux fois pour une même saisie, sans jamais mémoriser de frappes accidentelles.</p>
+        <h2 id="learning-title" data-i18n="learningTitle">Apprentissage personnel</h2>
+        <p data-i18n="learningIntro">Plume Française retient uniquement les candidats que vous sélectionnez explicitement (aux flèches ou avec 1–9) au moins deux fois pour une même saisie, sans jamais mémoriser de frappes accidentelles.</p>
       </div>
       <div class="update-row">
-        <button id="resetLearningButton" type="button">Réinitialiser l'apprentissage</button>
+        <button id="resetLearningButton" type="button" data-i18n="resetLearningBtn">Réinitialiser l'apprentissage</button>
         <span id="resetLearningStatus"></span>
       </div>
     </section>
 
     <section aria-labelledby="updates-title">
       <div>
-        <h2 id="updates-title">Mises à jour</h2>
-        <p>Plume Française ne contacte jamais le réseau de lui-même. Vérifier interroge GitHub pour la dernière version, rien d'autre.</p>
+        <h2 id="updates-title" data-i18n="updatesTitle">Mises à jour</h2>
+        <p data-i18n="updatesIntro">Plume Française ne contacte jamais le réseau de lui-même. Vérifier interroge GitHub pour la dernière version, rien d'autre.</p>
       </div>
       <div class="update-row">
-        <button id="checkUpdateButton" type="button">Vérifier les mises à jour</button>
+        <button id="checkUpdateButton" type="button" data-i18n="checkUpdateBtn">Vérifier les mises à jour</button>
         <span id="updateStatus"></span>
       </div>
     </section>
 
-    <p id="status" role="status" aria-live="polite"></p>
+    <p id="status" role="status" aria-live="polite" hidden></p>
   </main>
 </body>
 </html>

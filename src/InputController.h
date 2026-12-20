@@ -23,6 +23,8 @@ extern NSString *const PlumeKeyboardLayoutDidChangeNotification;
     BOOL _autoCommitDefault;
     NSString *_candidatesSnapshotInput;
     BOOL _swallowNextSpaceAfterPunctuation;
+    BOOL _sawTechnicalCharInSegment;
+    BOOL _inTechnicalLine;
 }
 
 + (instancetype)activeController;

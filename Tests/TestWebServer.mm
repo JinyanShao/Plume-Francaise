@@ -289,4 +289,25 @@ static NSError *stubError;
     XCTAssertEqualObjects([shared getFrenchCandidates:@"xresettest"], @[ @"xresettest" ]);
 }
 
+- (void)testPostPreferenceIgnoresNonNumberBooleansAndRejectsInvalidHost {
+    NSInteger status = 0;
+    NSDictionary *json = nil;
+    NSMutableURLRequest *malformedRequest = [self requestWithPath:@"/preference"
+                                                           method:@"POST"
+                                                           origin:[self trustedOrigin]
+                                                             body:@{
+                                                                 @"commitWordWithSpace" : @[],
+                                                                 @"learnerMode" : @{},
+                                                             }];
+    [self performRequest:malformedRequest statusCode:&status json:&json];
+    XCTAssertEqual(status, 200);
+    XCTAssertNotNil(json[@"learnerMode"]);
+
+    NSInteger badHostStatus = 0;
+    NSMutableURLRequest *badHostRequest = [self requestWithPath:@"/preference" method:@"GET" origin:nil body:nil];
+    [badHostRequest setValue:@"evil.example" forHTTPHeaderField:@"Host"];
+    [self performRequest:badHostRequest statusCode:&badHostStatus json:nil];
+    XCTAssertEqual(badHostStatus, 403);
+}
+
 @end

@@ -26,6 +26,8 @@ extern NSString *const PlumeCandidateAnnotationSeparator;
 - (NSArray<NSDictionary *> *)lookupFrenchForReverseQuery:(NSString *)query maxResults:(NSInteger)max;
 - (NSString *)frenchPhoneticKey:(NSString *)text;
 - (NSString *)genderLabelForNormalizedWord:(NSString *)normalizedWord;
+- (BOOL)shouldUseFrenchTypographicSpacingForWord:(NSString *)word context:(NSString *)context;
+- (NSString *)shorthandExpansionForInput:(NSString *)input;
 
 - (NSArray *)getFrenchConjugations:(NSString *)input maxResults:(NSInteger)max;
 - (NSArray *)getFrenchConjugations:(NSString *)input context:(NSString *)context maxResults:(NSInteger)max;

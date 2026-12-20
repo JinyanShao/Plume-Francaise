@@ -31,7 +31,19 @@ static BOOL IsWebServerRunningUnderXCTest(void) {
 
 static const NSUInteger kDefaultPreferencesPort = 62718;
 
+static BOOL RequestHasValidHost(GCDWebServerRequest *request, NSUInteger activePort) {
+    NSString *host = request.headers[@"Host"];
+    if (host.length == 0 || activePort == 0)
+        return NO;
+    NSString *localhostHost = [NSString stringWithFormat:@"localhost:%lu", (unsigned long)activePort];
+    NSString *ipv4Host = [NSString stringWithFormat:@"127.0.0.1:%lu", (unsigned long)activePort];
+    return [host caseInsensitiveCompare:localhostHost] == NSOrderedSame ||
+           [host caseInsensitiveCompare:ipv4Host] == NSOrderedSame;
+}
+
 static BOOL RequestHasTrustedOrigin(GCDWebServerRequest *request, NSUInteger activePort) {
+    if (!RequestHasValidHost(request, activePort))
+        return NO;
     NSString *origin = request.headers[@"Origin"];
     if (origin.length == 0 || activePort == 0)
         return NO;
@@ -92,6 +104,9 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                               path:@"/preference"
                       requestClass:[GCDWebServerRequest class]
                       processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
+                          if (!RequestHasValidHost(request, weakSelf.port))
+                              return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
+                                                                                message:@"Invalid host"];
                           return [GCDWebServerDataResponse responseWithJSONObject:[weakSelf currentPreferencesPayload] ?: @{}];
                       }];
 
@@ -105,14 +120,14 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
 
                           NSDictionary *data = ((GCDWebServerDataRequest *)request).jsonObject;
                           if ([data isKindOfClass:NSDictionary.class]) {
-                              if (data[COMMIT_WORD_WITH_SPACE_KEY] != nil) {
-                                  BOOL commitWordWithSpace = [data[COMMIT_WORD_WITH_SPACE_KEY] boolValue];
-                                  [preference setBool:commitWordWithSpace forKey:COMMIT_WORD_WITH_SPACE_KEY];
+                              id commitWordVal = data[COMMIT_WORD_WITH_SPACE_KEY];
+                              if ([commitWordVal isKindOfClass:NSNumber.class]) {
+                                  [preference setBool:[commitWordVal boolValue] forKey:COMMIT_WORD_WITH_SPACE_KEY];
                               }
 
-                              if (data[LEARNER_MODE_KEY] != nil) {
-                                  BOOL learnerMode = [data[LEARNER_MODE_KEY] boolValue];
-                                  [preference setBool:learnerMode forKey:LEARNER_MODE_KEY];
+                              id learnerModeVal = data[LEARNER_MODE_KEY];
+                              if ([learnerModeVal isKindOfClass:NSNumber.class]) {
+                                  [preference setBool:[learnerModeVal boolValue] forKey:LEARNER_MODE_KEY];
                               }
 
                               NSSet *validGenders = [NSSet setWithArray:@[ @"unspecified", @"masculine", @"feminine" ]];
@@ -139,6 +154,9 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                               path:@"/substitutions"
                       requestClass:[GCDWebServerRequest class]
                       processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
+                          if (!RequestHasValidHost(request, weakSelf.port))
+                              return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
+                                                                                message:@"Invalid host"];
                           return [GCDWebServerDataResponse responseWithJSONObject:[engine allSubstitutions]];
                       }];
 
@@ -226,7 +244,8 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                                }
                                NSString *latestVersion = [tagName hasPrefix:@"v"] ? [tagName substringFromIndex:1] : tagName;
                                id releaseUrl = release[@"html_url"];
-                               if (![releaseUrl isKindOfClass:NSString.class])
+                               if (![releaseUrl isKindOfClass:NSString.class] ||
+                                   ![[releaseUrl lowercaseString] hasPrefix:@"https://"])
                                    releaseUrl = nil;
                                completionBlock([GCDWebServerDataResponse responseWithJSONObject:@{
                                    @"currentVersion" : currentVersion,

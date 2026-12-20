@@ -1,0 +1,101 @@
+input	expected	context	category
+tujur	toujours		a1_a2_daily
+boku	beaucoup	merci	a1_a2_daily
+yier	hier		a1_a2_daily
+vremant	vraiment		a1_a2_daily
+surman	sûrement		a1_a2_daily
+shapo	chapeau	un	a1_a2_daily
+tablo	tableau	un	a1_a2_daily
+jurno	journaux	les	a1_a2_daily
+orey	oreille	l’	a1_a2_daily
+butey	bouteille	une	a1_a2_daily
+kampagn	campagne	la	a1_a2_daily
+montagn	montagne	la	a1_a2_daily
+anvironman	environnement		b1_c1_academic
+demokrasi	démocratie		b1_c1_academic
+responsabilite	responsabilité		b1_c1_academic
+sientifik	scientifique		b1_c1_academic
+filosofi	philosophie		b1_c1_academic
+bioloji	biologie		b1_c1_academic
+matematik	mathématique		b1_c1_academic
+prodiksion	production		b1_c1_academic
+konkluzion	conclusion		b1_c1_academic
+son	son	c’est	homophone_ctx
+ou	où	la ville	homophone_ctx
+ce	se	il	homophone_ctx
+ses	c’est	oui	homophone_ctx
+fin	faim	j’ai	homophone_ctx
+faim	fin	la	homophone_ctx
+san	sans	café	homophone_ctx
+shan	champ	un	homophone_ctx
+shan	chant	un	homophone_ctx
+kont	compte	le	homophone_ctx
+kont	conte	un	homophone_ctx
+mai	mais	oui	homophone_ctx
+foi	fois	une	homophone_ctx
+foi	foie	le	homophone_ctx
+poid	poids	le	homophone_ctx
+poi	pois	les	homophone_ctx
+peu	peut	il	homophone_ctx
+tous	tout	c’est	homophone_ctx
+fotey	fauteuil	un	l1_and_phonetic
+pisin	piscine	la	l1_and_phonetic
+yniversite	université	l’	l1_and_phonetic
+kafe	café	un	l1_and_phonetic
+reponce	réponse	une	l1_and_phonetic
+abitude	habitude	d’	l1_and_phonetic
+ekol	école	l’	l1_and_phonetic
+iya	il y a		phrase_spoken
+tutswit	tout de suite		phrase_spoken
+afet	en fait		phrase_spoken
+bjinsur	bien sûr		phrase_spoken
+kamem	quand même		phrase_spoken
+tutaleur	tout à l’heure		phrase_spoken
+silvuple	s’il vous plaît		phrase_spoken
+maintenant	maintenant		normal_and_tech
+aujourd	aujourd’hui		normal_and_tech
+developpement	développement		normal_and_tech
+string	string		normal_and_tech
+commit	commit		normal_and_tech
+python	python		normal_and_tech
+nwe	noël		a1_a2_daily
+kuzin	cuisine	la	a1_a2_daily
+fenetr	fenêtre	la	a1_a2_daily
+shamb	chambre	la	a1_a2_daily
+voatur	voiture	la	a1_a2_daily
+velau	vélo	le	a1_a2_daily
+tren	train	le	a1_a2_daily
+avion	avion	l’	a1_a2_daily
+jardein	jardin	le	a1_a2_daily
+arbr	arbre	un	a1_a2_daily
+fleur	fleur	une	a1_a2_daily
+nwa	noisette		a1_a2_daily
+fromaj	fromage	du	a1_a2_daily
+gateau	gâteau	un	a1_a2_daily
+shokola	chocolat	du	a1_a2_daily
+arkitektur	architecture	l’	b1_c1_academic
+literatur	littérature	la	b1_c1_academic
+psikoloji	psychologie	la	b1_c1_academic
+sosyoloji	sociologie	la	b1_c1_academic
+istoir	histoire	l’	b1_c1_academic
+fizik	physique	la	b1_c1_academic
+shimi	chimie	la	b1_c1_academic
+astronomi	astronomie	l’	b1_c1_academic
+komers	commerce	le	b1_c1_academic
+indystri	industrie	l’	b1_c1_academic
+agrikyltur	agriculture	l’	b1_c1_academic
+transpor	transport	le	b1_c1_academic
+konstriction	construction	la	b1_c1_academic
+revolusion	révolution	la	b1_c1_academic
+sel	selle	une	homophone_ctx
+sel	sel	du	homophone_ctx
+pui	puits	un	homophone_ctx
+pui	puis	et	homophone_ctx
+kor	cor	un	homophone_ctx
+fwa	foie	le	homophone_ctx
+kour	cour	la	homophone_ctx
+kour	cours	le	homophone_ctx
+petetr	peut-être		phrase_spoken
+komansa	comment ça		phrase_spoken
+jesui	je suis		phrase_spoken
+ilfau	il faut		phrase_spoken

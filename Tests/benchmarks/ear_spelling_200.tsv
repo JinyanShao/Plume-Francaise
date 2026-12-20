@@ -1,0 +1,234 @@
+input	expected	context	category
+farmacie	pharmacie		ph_f
+telefon	téléphone		ph_f
+fotograf	photographe		ph_f
+elefan	éléphant		ph_f
+fisik	physique		ph_f
+fraz	phrase		ph_f
+ortograf	orthographe		ph_f
+jeografi	géographie		ph_f
+katastrof	catastrophe		ph_f
+atmosfer	atmosphère		ph_f
+filozof	philosophe		ph_f
+sinfoni	symphonie		ph_f
+alfabe	alphabet		ph_f
+dofin	dauphin		ph_f
+paragraf	paragraphe		ph_f
+indepandant	indépendant		nasal_an_en
+aparteman	appartement		nasal_an_en
+restoran	restaurant		nasal_an_en
+mantenan	maintenant		nasal_an_en
+malereuzman	malheureusement		nasal_an_en
+diferan	différent		nasal_an_en
+koman	comment		nasal_an_en
+vreman	vraiment		nasal_an_en
+souvan	souvent		nasal_an_en
+pandan	pendant		nasal_an_en
+anfan	enfant		nasal_an_en
+tan	temps		nasal_an_en
+chanbr	chambre		nasal_an_en
+egzanple	exemple		nasal_an_en
+ansanbl	ensemble		nasal_an_en
+inportan	important		nasal_an_en
+moman	moment		nasal_an_en
+arjan	argent		nasal_an_en
+klian	client		nasal_an_en
+paran	parent		nasal_an_en
+demin	demain		nasal_in_ein_ain
+eksamain	examen		nasal_in_ein_ain
+egzamain	examen		nasal_in_ein_ain
+matin	matin		nasal_in_ein_ain
+shemin	chemin		nasal_in_ein_ain
+proshin	prochain		nasal_in_ein_ain
+sertin	certain		nasal_in_ein_ain
+soudin	soudain		nasal_in_ein_ain
+vwazin	voisin		nasal_in_ein_ain
+jardin	jardin		nasal_in_ein_ain
+magazin	magasin		nasal_in_ein_ain
+pintur	peinture		nasal_in_ein_ain
+sintur	ceinture		nasal_in_ein_ain
+plin	plein		nasal_in_ein_ain
+sinpl	simple		nasal_in_ein_ain
+inposibl	impossible		nasal_in_ein_ain
+trin	train		nasal_in_ein_ain
+pin	pain		nasal_in_ein_ain
+min	main		nasal_in_ein_ain
+fin	fin		nasal_in_ein_ain
+bonjur	bonjour		nasal_on_om
+mezon	maison		nasal_on_om
+maizon	maison		nasal_on_om
+pardon	pardon		nasal_on_om
+kestion	question		nasal_on_om
+kestyon	question		nasal_on_om
+atansion	attention		nasal_on_om
+informasion	information		nasal_on_om
+eksplikasion	explication		nasal_on_om
+solusion	solution		nasal_on_om
+desizion	décision		nasal_on_om
+okazion	occasion		nasal_on_om
+shanson	chanson		nasal_on_om
+rezon	raison		nasal_on_om
+sezon	saison		nasal_on_om
+garson	garçon		nasal_on_om
+pwason	poisson		nasal_on_om
+leson	leçon		nasal_on_om
+nonbr	nombre		nasal_on_om
+onbr	ombre		nasal_on_om
+tonbe	tomber		nasal_on_om
+konpran	comprends		nasal_on_om
+bokou	beaucoup		eau_au_o
+bocou	beaucoup		eau_au_o
+kado	cadeau		eau_au_o
+bato	bateau		eau_au_o
+chato	château		eau_au_o
+nouvo	nouveau		eau_au_o
+buro	bureau		eau_au_o
+wazo	oiseau		eau_au_o
+kouto	couteau		eau_au_o
+gato	gâteau		eau_au_o
+manto	manteau		eau_au_o
+cho	chaud		eau_au_o
+fo	faut		eau_au_o
+ho	haut		eau_au_o
+jone	jaune		eau_au_o
+goche	gauche		eau_au_o
+otre	autre		eau_au_o
+osi	aussi		eau_au_o
+otour	autour		eau_au_o
+ojourdui	aujourd’hui		eau_au_o
+ojurdui	aujourd’hui		eau_au_o
+bianto	bientôt		eau_au_o
+biento	bientôt		eau_au_o
+sitwasion	situation		tion_sion
+edukasion	éducation		tion_sion
+konversasion	conversation		tion_sion
+rezervasion	réservation		tion_sion
+invitasion	invitation		tion_sion
+preparasion	préparation		tion_sion
+direksion	direction		tion_sion
+proteksion	protection		tion_sion
+permision	permission		tion_sion
+diskusion	discussion		tion_sion
+televizion	télévision		tion_sion
+pozision	position		tion_sion
+kondision	condition		tion_sion
+tradision	tradition		tion_sion
+opinyon	opinion		tion_sion
+vwala	voilà		oi_wa_oin
+frwa	froid		oi_wa_oin
+bezwain	besoin		oi_wa_oin
+mwin	moins		oi_wa_oin
+lwin	loin		oi_wa_oin
+kwin	coin		oi_wa_oin
+pwin	point		oi_wa_oin
+swar	soir		oi_wa_oin
+vwar	voir		oi_wa_oin
+savwar	savoir		oi_wa_oin
+pouvwar	pouvoir		oi_wa_oin
+voulwar	vouloir		oi_wa_oin
+devwar	devoir		oi_wa_oin
+krwar	croire		oi_wa_oin
+bwar	boire		oi_wa_oin
+istwar	histoire		oi_wa_oin
+memwar	mémoire		oi_wa_oin
+espwar	espoir		oi_wa_oin
+vwatur	voiture		oi_wa_oin
+mwa	moi		oi_wa_oin
+famiy	famille		yod_ill_gn
+soley	soleil		yod_ill_gn
+travay	travail		yod_ill_gn
+feuy	feuille		yod_ill_gn
+fiy	fille		yod_ill_gn
+biye	billet		yod_ill_gn
+boutey	bouteille		yod_ill_gn
+akeuil	accueil		yod_ill_gn
+montany	montagne		yod_ill_gn
+chanpinyon	champignon		yod_ill_gn
+kanpany	campagne		yod_ill_gn
+liny	ligne		yod_ill_gn
+siny	signe		yod_ill_gn
+ganye	gagner		yod_ill_gn
+akonpanye	accompagner		yod_ill_gn
+espanyol	espagnol		yod_ill_gn
+benye	baigner		yod_ill_gn
+penye	peigner		yod_ill_gn
+ansenye	enseigner		yod_ill_gn
+revey	réveil		yod_ill_gn
+alor	alors		silent_endings_short
+toujour	toujours		silent_endings_short
+jamai	jamais		silent_endings_short
+apre	après		silent_endings_short
+avek	avec		silent_endings_short
+tro	trop		silent_endings_short
+bo	beau		silent_endings_short
+mwa	mois		silent_endings_short
+fwa	fois		silent_endings_short
+kor	corps		silent_endings_short
+pri	prix		silent_endings_short
+vwa	voix		silent_endings_short
+shwa	choix		silent_endings_short
+peyi	pays		silent_endings_short
+tapi	tapis		silent_endings_short
+souri	souris		silent_endings_short
+permi	permis		silent_endings_short
+mersi	merci		silent_endings_short
+dificil	difficile		silent_endings_short
+neseser	nécessaire		silent_endings_short
+psikolog	psychologue		greek_x_qu_c_g
+sikolog	psychologue		greek_x_qu_c_g
+teknik	technique		greek_x_qu_c_g
+muzik	musique		greek_x_qu_c_g
+politik	politique		greek_x_qu_c_g
+bibliotek	bibliothèque		greek_x_qu_c_g
+orkestr	orchestre		greek_x_qu_c_g
+eko	écho		greek_x_qu_c_g
+egzersis	exercice		greek_x_qu_c_g
+egzakt	exact		greek_x_qu_c_g
+tekst	texte		greek_x_qu_c_g
+sukse	succès		greek_x_qu_c_g
+akse	accès		greek_x_qu_c_g
+aksan	accent		greek_x_qu_c_g
+aksidan	accident		greek_x_qu_c_g
+akeuyir	accueillir		greek_x_qu_c_g
+kwa	quoi		greek_x_qu_c_g
+kelkechoz	quelque chose		greek_x_qu_c_g
+shak	chaque		greek_x_qu_c_g
+shien	chien		greek_x_qu_c_g
+kompran	comprends	je 	verb_ear_context
+ve	veux	je 	verb_ear_context
+fe	fais	tu 	verb_ear_context
+fo	faut	il 	verb_ear_context
+alon	allons	nous 	verb_ear_context
+save	savez	vous 	verb_ear_context
+son	sont	ils 	verb_ear_context
+manje	mangé	j’ai 	verb_ear_context
+ale	allé	je suis 	verb_ear_context
+pri	pris	il a 	verb_ear_context
+venu	venue	elle est 	verb_ear_context
+dire	dirait	on 	verb_ear_context
+fodre	faudrait	il 	verb_ear_context
+voudre	voudrais	je 	verb_ear_context
+pe	peux	tu 	verb_ear_context
+avon	avons	nous 	verb_ear_context
+et	êtes	vous 	verb_ear_context
+on	ont	ils 	verb_ear_context
+paskeu	parce que		colloquial_schwa
+chui	je suis		colloquial_schwa
+ya	il y a		colloquial_schwa
+silvouplai	s’il vous plaît		colloquial_schwa
+toutaleur	tout à l’heure		colloquial_schwa
+peutet	peut-être		colloquial_schwa
+dakor	d’accord		colloquial_schwa
+ankor	encore		colloquial_schwa
+seulman	seulement		colloquial_schwa
+ekzakteman	exactement		colloquial_schwa
+sinpleman	simplement		colloquial_schwa
+surtou	surtout		colloquial_schwa
+peutetr	peut-être		colloquial_schwa
+dabor	d’abord		colloquial_schwa
+ensuit	ensuite		colloquial_schwa
+pourtant	pourtant		colloquial_schwa
+kanmem	quand même		colloquial_schwa
+biento	bientôt		colloquial_schwa
+mem	même		colloquial_schwa
+tou	tout		colloquial_schwa

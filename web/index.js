@@ -12,9 +12,167 @@ const checkUpdateButton = document.querySelector("#checkUpdateButton");
 const updateStatus = document.querySelector("#updateStatus");
 const resetLearningButton = document.querySelector("#resetLearningButton");
 const resetLearningStatus = document.querySelector("#resetLearningStatus");
+const langButtons = document.querySelectorAll(".lang-btn");
+
+const I18N = {
+  fr: {
+    docTitle: "Préférences de Plume Française",
+    pageTitle: "Préférences",
+    usageTitle: "Mode d'emploi",
+    usageIntro: "Commencez à taper après avoir sélectionné Plume Française dans le menu de saisie. La fenêtre des candidats se met à jour au fur et à mesure.",
+    usageSpace: "<strong>Espace</strong> — complète automatiquement les accents, élisions et accords reconnus (sans déformer les mots inconnus ou anglais), ou valide le candidat choisi.",
+    usageReturn: "<strong>Retour</strong> — insère le texte exactement tel qu'il a été tapé et laisse la touche Retour agir normalement (sauf si vous avez sélectionné un candidat aux flèches ou une recherche <code>?mot</code>).",
+    usageArrows: "<strong>&uarr; / &darr;</strong> et <strong>1&ndash;9</strong> — parcourir les candidats aux flèches puis valider au clavier.",
+    usageEsc: "<strong>Échap</strong> — annuler uniquement la composition en cours.",
+    usagePunct: "Taper <code>;</code>, <code>:</code>, <code>!</code> ou <code>?</code> après un mot français applique automatiquement l'espacement typographique français (sans couper les URL ni le code).",
+    usageLookup: "<strong>Recherche hors-ligne <code>?mot</code></strong> — tapez <code>?deadline</code>, <code>?yuyue</code> ou <code>?预约</code> pour trouver l'expression française correspondante 100&nbsp;% localement, sans réseau.",
+    typingTitle: "Saisie et clavier",
+    typingIntro: "Choisissez la disposition physique de votre clavier et le comportement de la barre d'espace.",
+    layoutLabel: "Disposition du clavier",
+    layoutUS: "QWERTY (US — recommandé pour taper sans accents)",
+    layoutFR: "AZERTY (Français — Mac)",
+    layoutFRPC: "AZERTY (Français — PC)",
+    layoutCH: "QWERTZ (Suisse)",
+    layoutCA: "QWERTY (Canada)",
+    layoutSys: "Clavier actuel du système",
+    spaceToggleTitle: "Valider le mot avec Espace",
+    spaceToggleDesc: "Ajoute un espace après avoir validé le mot actuel avec Espace ou une touche 1–9.",
+    learnerToggleTitle: "Mode d'aide (Apprenant)",
+    learnerToggleDesc: "Active la conjugaison directe depuis l'infinitif (<code>je vouloir</code> &rarr; <code>veux</code> / <code>voudrais</code>), le sauvetage phonétique, la correction automatique de l'article selon le genre (<code>la probleme</code> &rarr; <code>le problème</code>), les étiquettes grammaticales et les abréviations courantes (<code>cdlt</code>, <code>cad</code>, <code>qqc</code>).",
+    grammarTitle: "Grammaire",
+    grammarIntro: "Les règles d'accord du français dépendent de votre propre genre lorsque vous êtes le sujet (par exemple <code>je suis allé</code> contre <code>je suis allée</code>). Cela ne change les suggestions que pour « je », « tu » et « on » dans les temps composés formés avec être — tout le reste n'est pas concerné.",
+    genderLabel: "Votre genre, pour l'accord",
+    genderUnspecified: "Non précisé (formes masculines par défaut)",
+    genderMasculine: "Masculin",
+    genderFeminine: "Féminin",
+    subTitle: "Substitutions personnelles",
+    subIntro: "Ajoutez des mots ou expressions que Plume Française doit suggérer localement sur ce Mac.",
+    subKeyLabel: "Entrée",
+    subValueLabel: "Suggestion",
+    subAddBtn: "Ajouter",
+    subKeyCol: "Entrée",
+    subValueCol: "Suggestion",
+    subEmpty: "Aucune substitution personnelle pour le moment.",
+    subDelete: "Supprimer",
+    learningTitle: "Apprentissage personnel",
+    learningIntro: "Plume Française retient uniquement les candidats que vous sélectionnez explicitement (aux flèches ou avec 1–9) au moins deux fois pour une même saisie, sans jamais mémoriser de frappes accidentelles.",
+    resetLearningBtn: "Réinitialiser l'apprentissage",
+    resetConfirm: "Réinitialiser tout l’historique d’apprentissage ?",
+    resetDone: "Apprentissage réinitialisé.",
+    updatesTitle: "Mises à jour",
+    updatesIntro: "Plume Française ne contacte jamais le réseau de lui-même. Vérifier interroge GitHub pour la dernière version, rien d'autre.",
+    checkUpdateBtn: "Vérifier les mises à jour",
+    checkingUpdate: "Vérification…",
+    upToDate: (v) => `Vous êtes à jour (${v}).`,
+    updateAvailable: (latest, cur) => `La version ${latest} est disponible (vous avez la ${cur}). `,
+    openRelease: "Ouvrir la page de version",
+    savedPref: "Préférence enregistrée.",
+    savedSub: "Substitution enregistrée.",
+    deletedSub: "Substitution supprimée.",
+    reqFailed: (s) => `Échec de la requête : ${s}`,
+    updateErr: (m) => `Impossible de vérifier les mises à jour : ${m}`,
+    resetErr: (m) => `Échec de la réinitialisation : ${m}`,
+  },
+  en: {
+    docTitle: "Plume Française Preferences",
+    pageTitle: "Preferences",
+    usageTitle: "Quick Guide",
+    usageIntro: "Start typing after selecting Plume Française from the input menu. The candidate window updates as you type.",
+    usageSpace: "<strong>Space</strong> — automatically restores recognized French accents, elisions, and agreements (leaving English and unknown words untouched), or commits the selected candidate.",
+    usageReturn: "<strong>Return</strong> — inserts raw text and passes Return through for newlines/sending (unless you navigated candidates with arrow keys or confirmed a <code>?word</code> lookup).",
+    usageArrows: "<strong>&uarr; / &darr;</strong> and <strong>1&ndash;9</strong> — navigate candidates with arrow keys, then confirm.",
+    usageEsc: "<strong>Esc</strong> — cancel only the current composition.",
+    usagePunct: "Typing <code>;</code>, <code>:</code>, <code>!</code>, or <code>?</code> after a French word applies French typographic spacing automatically (without breaking URLs or code).",
+    usageLookup: "<strong>Offline <code>?word</code> lookup</strong> — type <code>?deadline</code>, <code>?yuyue</code>, or <code>?预约</code> to find the French expression 100% locally with zero network requests.",
+    typingTitle: "Typing & Keyboard",
+    typingIntro: "Choose your physical keyboard layout and Spacebar behavior.",
+    layoutLabel: "Keyboard layout",
+    layoutUS: "QWERTY (US — recommended for accentless typing)",
+    layoutFR: "AZERTY (French — Mac)",
+    layoutFRPC: "AZERTY (French — PC)",
+    layoutCH: "QWERTZ (Swiss)",
+    layoutCA: "QWERTY (Canadian)",
+    layoutSys: "Current system keyboard",
+    spaceToggleTitle: "Commit word with Space",
+    spaceToggleDesc: "Appends a trailing space after committing a word with Space or 1–9.",
+    learnerToggleTitle: "Learner Assistant Mode",
+    learnerToggleDesc: "Enables infinitive-to-conjugation coaching (<code>je vouloir</code> &rarr; <code>veux</code> / <code>voudrais</code>), phonetic rescue, retroactive article gender fixes (<code>la probleme</code> &rarr; <code>le problème</code>), grammar tags, and common shorthands (<code>cdlt</code>, <code>cad</code>, <code>qqc</code>).",
+    grammarTitle: "Grammar",
+    grammarIntro: "French agreement depends on your own gender when you are the subject (e.g. <code>je suis allé</code> vs. <code>je suis allée</code>). This only affects “je”, “tu”, and “on” in compound tenses with être.",
+    genderLabel: "Your gender, for agreement",
+    genderUnspecified: "Unspecified (default masculine forms)",
+    genderMasculine: "Masculine",
+    genderFeminine: "Feminine",
+    subTitle: "Personal Substitutions",
+    subIntro: "Add custom words or phrases for Plume Française to suggest locally on this Mac.",
+    subKeyLabel: "Input",
+    subValueLabel: "Suggestion",
+    subAddBtn: "Add",
+    subKeyCol: "Input",
+    subValueCol: "Suggestion",
+    subEmpty: "No personal substitutions yet.",
+    subDelete: "Delete",
+    learningTitle: "Personal Learning",
+    learningIntro: "Plume Française only remembers candidates you explicitly select (with arrows or 1–9) at least twice for the same input, never accidental keystrokes.",
+    resetLearningBtn: "Reset learned selections",
+    resetConfirm: "Reset all learned word selections?",
+    resetDone: "Learned selections reset.",
+    updatesTitle: "Updates",
+    updatesIntro: "Plume Française never makes background network requests. Clicking Check queries GitHub for the latest release only.",
+    checkUpdateBtn: "Check for updates",
+    checkingUpdate: "Checking…",
+    upToDate: (v) => `You are up to date (${v}).`,
+    updateAvailable: (latest, cur) => `Version ${latest} is available (you have ${cur}). `,
+    openRelease: "Open release page",
+    savedPref: "Preference saved.",
+    savedSub: "Substitution saved.",
+    deletedSub: "Substitution deleted.",
+    reqFailed: (s) => `Request failed: ${s}`,
+    updateErr: (m) => `Unable to check for updates: ${m}`,
+    resetErr: (m) => `Reset failed: ${m}`,
+  },
+};
+
+let currentLang = localStorage.getItem("plumeLang") || (navigator.language && navigator.language.toLowerCase().startsWith("fr") ? "fr" : "en");
+let statusTimer = null;
+
+function applyLanguage(lang) {
+  currentLang = I18N[lang] ? lang : "en";
+  localStorage.setItem("plumeLang", currentLang);
+  document.documentElement.lang = currentLang;
+  const dict = I18N[currentLang];
+  document.title = dict.docTitle;
+  for (const el of document.querySelectorAll("[data-i18n]")) {
+    const key = el.getAttribute("data-i18n");
+    if (dict[key]) el.textContent = dict[key];
+  }
+  for (const el of document.querySelectorAll("[data-i18n-html]")) {
+    const key = el.getAttribute("data-i18n-html");
+    if (dict[key]) el.innerHTML = dict[key];
+  }
+  for (const btn of langButtons) {
+    btn.classList.toggle("active", btn.getAttribute("data-lang") === currentLang);
+  }
+}
+
+for (const btn of langButtons) {
+  btn.addEventListener("click", () => {
+    applyLanguage(btn.getAttribute("data-lang"));
+    loadSubstitutions().catch(() => {});
+  });
+}
+
+applyLanguage(currentLang);
 
 function setStatus(message) {
   statusText.textContent = message;
+  statusText.hidden = !message;
+  clearTimeout(statusTimer);
+  if (message) {
+    statusTimer = setTimeout(() => {
+      statusText.hidden = true;
+    }, 2500);
+  }
 }
 
 async function requestJSON(url, options = {}) {
@@ -28,7 +186,7 @@ async function requestJSON(url, options = {}) {
   });
 
   if (!response.ok) {
-    throw new Error(`Échec de la requête : ${response.status}`);
+    throw new Error(I18N[currentLang].reqFailed(response.status));
   }
 
   return response.json();
@@ -53,13 +211,17 @@ function renderSubstitutions(substitutions) {
     valueCell.textContent = value;
     removeButton.type = "button";
     removeButton.className = "icon-button";
-    removeButton.textContent = "Supprimer";
+    removeButton.textContent = I18N[currentLang].subDelete;
     removeButton.addEventListener("click", async () => {
-      await requestJSON(`/substitutions/${encodeURIComponent(key)}`, {
-        method: "DELETE",
-      });
-      setStatus("Substitution supprimée.");
-      await loadSubstitutions();
+      try {
+        await requestJSON(`/substitutions/${encodeURIComponent(key)}`, {
+          method: "DELETE",
+        });
+        setStatus(I18N[currentLang].deletedSub);
+        await loadSubstitutions();
+      } catch (error) {
+        setStatus(error.message);
+      }
     });
 
     actionCell.append(removeButton);
@@ -77,16 +239,20 @@ async function loadPreference() {
 }
 
 async function savePreference() {
-  await requestJSON("/preference", {
-    method: "POST",
-    body: JSON.stringify({
-      commitWordWithSpace: commitWordWithSpace.checked,
-      learnerMode: learnerMode.checked,
-      genderAgreement: genderAgreement.value,
-      keyboardLayout: keyboardLayout.value,
-    }),
-  });
-  setStatus("Préférence enregistrée.");
+  try {
+    await requestJSON("/preference", {
+      method: "POST",
+      body: JSON.stringify({
+        commitWordWithSpace: commitWordWithSpace.checked,
+        learnerMode: learnerMode.checked,
+        genderAgreement: genderAgreement.value,
+        keyboardLayout: keyboardLayout.value,
+      }),
+    });
+    setStatus(I18N[currentLang].savedPref);
+  } catch (error) {
+    setStatus(error.message);
+  }
 }
 
 async function loadSubstitutions() {
@@ -96,18 +262,22 @@ async function loadSubstitutions() {
 substitutionForm.addEventListener("submit", async (event) => {
   event.preventDefault();
 
-  await requestJSON("/substitutions", {
-    method: "POST",
-    body: JSON.stringify({
-      key: substitutionKey.value.trim(),
-      value: substitutionValue.value.trim(),
-    }),
-  });
+  try {
+    await requestJSON("/substitutions", {
+      method: "POST",
+      body: JSON.stringify({
+        key: substitutionKey.value.trim(),
+        value: substitutionValue.value.trim(),
+      }),
+    });
 
-  substitutionForm.reset();
-  substitutionKey.focus();
-  setStatus("Substitution enregistrée.");
-  await loadSubstitutions();
+    substitutionForm.reset();
+    substitutionKey.focus();
+    setStatus(I18N[currentLang].savedSub);
+    await loadSubstitutions();
+  } catch (error) {
+    setStatus(error.message);
+  }
 });
 
 commitWordWithSpace.addEventListener("change", savePreference);
@@ -117,36 +287,43 @@ keyboardLayout.addEventListener("change", savePreference);
 
 checkUpdateButton.addEventListener("click", async () => {
   checkUpdateButton.disabled = true;
-  updateStatus.textContent = "Vérification…";
+  updateStatus.textContent = I18N[currentLang].checkingUpdate;
   try {
     const result = await requestJSON("/update-check", { method: "POST" });
     if (result.updateAvailable) {
       updateStatus.replaceChildren(
-        document.createTextNode(`La version ${result.latestVersion} est disponible (vous avez la ${result.currentVersion}). `)
+        document.createTextNode(I18N[currentLang].updateAvailable(result.latestVersion, result.currentVersion))
       );
+      const safeReleaseUrl =
+        typeof result.releaseUrl === "string" && /^https:\/\//i.test(result.releaseUrl)
+          ? result.releaseUrl
+          : "https://github.com/JinyanShao/Plume-Francaise/releases";
       const link = document.createElement("a");
-      link.href = result.releaseUrl;
+      link.href = safeReleaseUrl;
       link.target = "_blank";
       link.rel = "noopener";
-      link.textContent = "Ouvrir la page de version";
+      link.textContent = I18N[currentLang].openRelease;
       updateStatus.append(link);
     } else {
-      updateStatus.textContent = `Vous êtes à jour (${result.currentVersion}).`;
+      updateStatus.textContent = I18N[currentLang].upToDate(result.currentVersion);
     }
   } catch (error) {
-    updateStatus.textContent = `Impossible de vérifier les mises à jour : ${error.message}`;
+    updateStatus.textContent = I18N[currentLang].updateErr(error.message);
   } finally {
     checkUpdateButton.disabled = false;
   }
 });
 
 resetLearningButton.addEventListener("click", async () => {
+  if (!window.confirm(I18N[currentLang].resetConfirm)) {
+    return;
+  }
   resetLearningButton.disabled = true;
   try {
     await requestJSON("/reset-learned-selections", { method: "POST" });
-    resetLearningStatus.textContent = "Apprentissage réinitialisé.";
+    resetLearningStatus.textContent = I18N[currentLang].resetDone;
   } catch (error) {
-    resetLearningStatus.textContent = `Échec de la réinitialisation : ${error.message}`;
+    resetLearningStatus.textContent = I18N[currentLang].resetErr(error.message);
   } finally {
     resetLearningButton.disabled = false;
   }

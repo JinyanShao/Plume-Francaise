@@ -1099,6 +1099,7 @@ def curate_database(db_path: Path) -> None:
 
     database.commit()
     database.execute("VACUUM")
+    database.execute("ANALYZE")
     database.close()
 
 

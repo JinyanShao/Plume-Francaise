@@ -1,0 +1,101 @@
+input	expected	context	category
+mesieu	monsieur		a1_a2_irregular
+fam	femme		a1_a2_irregular
+onyon	oignon		a1_a2_irregular
+segon	second		a1_a2_irregular
+fis	fils		a1_a2_irregular
+set	sept		a1_a2_irregular
+iver	hiver		a1_a2_irregular
+eur	heure		a1_a2_irregular
+keur	cœur		a1_a2_irregular
+seur	sœur		a1_a2_irregular
+euf	œuf		a1_a2_irregular
+yeu	yeux		a1_a2_irregular
+vieu	vieux		a1_a2_irregular
+mieu	mieux		a1_a2_irregular
+pie	pied		a1_a2_irregular
+kle	clé		a1_a2_irregular
+ri	riz		a1_a2_irregular
+doit	doigt		a1_a2_irregular
+nui	nuit		a1_a2_irregular
+lumièr	lumière		a1_a2_irregular
+medsin	médecin		b1_c1_long
+farmasien	pharmacien		b1_c1_long
+injenieur	ingénieur		b1_c1_long
+profeseur	professeur		b1_c1_long
+komunikasion	communication		b1_c1_long
+administrasion	administration		b1_c1_long
+organizasion	organisation		b1_c1_long
+teknoloji	technologie		b1_c1_long
+konsekans	conséquence		b1_c1_long
+diferans	différence		b1_c1_long
+eskalye	escalier		b1_c1_long
+asanseur	ascenseur		b1_c1_long
+resepsion	réception		b1_c1_long
+anbulans	ambulance		b1_c1_long
+sosiete	société		b1_c1_long
+ekonomi	économie		b1_c1_long
+jenereu	généreux		b1_c1_long
+serieu	sérieux		b1_c1_long
+kurieu	curieux		b1_c1_long
+amoureu	amoureux		b1_c1_long
+shato	château		l1_interference
+shien	chien		l1_interference
+shanson	chanson		l1_interference
+kwalite	qualité		l1_interference
+kwantite	quantité		l1_interference
+kestyon	question		l1_interference
+fotokopi	photocopie		l1_interference
+ortoped	orthopède		l1_interference
+teorik	théorique		l1_interference
+sintez	synthèse		l1_interference
+ipotez	hypothèse		l1_interference
+ritm	rythme		l1_interference
+simpati	sympathie		l1_interference
+sirkonstans	circonstance		l1_interference
+eksperyans	expérience		l1_interference
+lwa	loi		short_prefix_collision
+rwa	roi		short_prefix_collision
+bwa	bois		short_prefix_collision
+nwa	noix		short_prefix_collision
+twa	toi		short_prefix_collision
+po	peau		short_prefix_collision
+mo	mot		short_prefix_collision
+do	dos		short_prefix_collision
+lo	lot		short_prefix_collision
+no	nos		short_prefix_collision
+so	saut		short_prefix_collision
+vo	vaut		short_prefix_collision
+ko	coût		short_prefix_collision
+ro	rôt		short_prefix_collision
+to	tôt		short_prefix_collision
+fo	faut	il 	homophone_context
+fo	faux	c’est 	homophone_context
+vwa	vois	je 	homophone_context
+vwa	voix	sa 	homophone_context
+per	père	mon 	homophone_context
+per	paire	une 	homophone_context
+ver	verre	un 	homophone_context
+ver	vers	aller 	homophone_context
+mer	mère	ma 	homophone_context
+mer	mer	la 	homophone_context
+cour	cours	le 	homophone_context
+cour	cour	la 	homophone_context
+tan	temps	le 	homophone_context
+san	sang	le 	homophone_context
+san	cent	deux 	homophone_context
+jeseipa	je ne sais pas		phrase_colloquial
+keske	qu’est-ce que		phrase_colloquial
+komansava	comment ça va		phrase_colloquial
+abiento	à bientôt		phrase_colloquial
+toutsuite	tout de suite		phrase_colloquial
+biensur	bien sûr		phrase_colloquial
+anfet	en fait		phrase_colloquial
+dutou	du tout		phrase_colloquial
+paskeu	parce que		phrase_colloquial
+sestadir	c’est-à-dire		phrase_colloquial
+aussi	aussi		normal_passthrough
+bonjour	bonjour		normal_passthrough
+merci	merci		normal_passthrough
+demain	demain		normal_passthrough
+toujours	toujours		normal_passthrough
