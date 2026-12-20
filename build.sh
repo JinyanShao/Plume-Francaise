@@ -100,5 +100,6 @@ cp "${SCRIPT_DIR}/PlumeFrancaise.png" "${OUTPUT_APP}/Contents/Resources/"
 cp "${SCRIPT_DIR}/PlumeFrancaise.tiff" "${OUTPUT_APP}/Contents/Resources/"
 cp "${SCRIPT_DIR}/dictionary/french.sqlite3" "${OUTPUT_APP}/Contents/Resources/"
 ditto "${SCRIPT_DIR}/web" "${OUTPUT_APP}/Contents/Resources/web"
+codesign --force --deep --sign - "${OUTPUT_APP}"
 
 echo "Built ${OUTPUT_APP} ($(lipo -archs "${OUTPUT_APP}/Contents/MacOS/PlumeFrancaise"))"
