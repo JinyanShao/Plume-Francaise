@@ -1381,12 +1381,25 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
 }
 
 - (void)applyKeyboardLayoutForClient:(id)sender {
-    if (!sender)
+    if (!sender || ![sender respondsToSelector:@selector(overrideKeyboardWithKeyboardNamed:)])
         return;
     NSString *layoutPref = [preference stringForKey:@"keyboardLayout"] ?: @"system";
     NSString *layoutIdentifier = KeyboardLayoutIdentifierMap()[layoutPref];
-    if ([sender respondsToSelector:@selector(overrideKeyboardWithKeyboardNamed:)]) {
+    if (layoutIdentifier.length > 0) {
+        _didOverrideKeyboardLayout = YES;
         [sender overrideKeyboardWithKeyboardNamed:layoutIdentifier];
+    } else if (_didOverrideKeyboardLayout) {
+        // Avoid passing nil to overrideKeyboardWithKeyboardNamed:, which triggers
+        // xpc_connection_cancel() on macOS 27 IMK XPC client proxies.
+        _didOverrideKeyboardLayout = NO;
+        TISInputSourceRef sysLayout = TISCopyCurrentKeyboardLayoutInputSource();
+        if (sysLayout) {
+            NSString *sysID = (__bridge NSString *)TISGetInputSourceProperty(sysLayout, kTISPropertyInputSourceID);
+            if (sysID.length > 0) {
+                [sender overrideKeyboardWithKeyboardNamed:sysID];
+            }
+            CFRelease(sysLayout);
+        }
     }
 }
 

@@ -781,7 +781,15 @@ static NSEvent *KeyDownEvent(NSString *chars, unsigned short keyCode) {
     client.overriddenKeyboardLayout = nil;
     [preference setObject:@"system" forKey:@"keyboardLayout"];
     [controller activateServer:client];
-    XCTAssertNil(client.overriddenKeyboardLayout);
+    // Switching back from "french" to "system" passes the active non-nil system layout ID
+    // (avoiding nil, which triggers xpc_connection_cancel on macOS 27 IMK XPC proxies).
+    XCTAssertNotNil(client.overriddenKeyboardLayout);
+    XCTAssertNotEqualObjects(client.overriddenKeyboardLayout, @"com.apple.keylayout.French");
+
+    TestInputController *freshSystemController = [[TestInputController alloc] init];
+    FakeInsertClient *freshClient = [[FakeInsertClient alloc] init];
+    [freshSystemController activateServer:freshClient];
+    XCTAssertNil(freshClient.overriddenKeyboardLayout);
 }
 
 - (void)testLearnedSelectionRequiresRepeatedExplicitChoiceAndNormalizesSentenceCase {

@@ -25,6 +25,7 @@ extern NSString *const PlumeKeyboardLayoutDidChangeNotification;
     BOOL _swallowNextSpaceAfterPunctuation;
     BOOL _sawTechnicalCharInSegment;
     BOOL _inTechnicalLine;
+    BOOL _didOverrideKeyboardLayout;
     NSString *_pendingUndoRawInput;
     NSString *_pendingUndoCommittedOutput;
     NSString *_pendingUndoCleanWord;
