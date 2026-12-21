@@ -460,65 +460,44 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
     BOOL supportsStringFromRange = [targetClient respondsToSelector:@selector(stringFromRange:actualRange:)];
     NSRange replaceRange = NSMakeRange(NSNotFound, 0);
 
-    // 1. Prefer markedRange atomic replacement when available AND stringFromRange verification succeeds
-    BOOL usedMarkedRange = NO;
-    if (supportsStringFromRange && [targetClient respondsToSelector:@selector(markedRange)]) {
-        NSRange marked = [targetClient markedRange];
-        if (marked.location != NSNotFound && marked.location >= prevLen) {
-            NSRange prevRange = NSMakeRange(marked.location - prevLen, prevLen);
-            NSRange actual = NSMakeRange(0, 0);
-            NSString *precedingText = [targetClient stringFromRange:prevRange actualRange:&actual];
-            if (!precedingText || ![precedingText isEqualToString:_lastCommittedRawOutput]) {
-                return NO;
-            }
-            replaceRange = NSMakeRange(prevRange.location, prevLen + marked.length);
-            usedMarkedRange = YES;
-        }
+    // Clear active marked text first so NSTextView/TextEdit applies replacementRange across the preceding word
+    // instead of clamping replacement to the markedRange ("la probleme" -> "la le problème").
+    if ([targetClient respondsToSelector:@selector(setMarkedText:selectionRange:replacementRange:)]) {
+        [targetClient setMarkedText:@""
+                     selectionRange:NSMakeRange(0, 0)
+                   replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
     }
 
-    // 2. Fallback when markedRange is unavailable or NSNotFound: verify selectedRange first, then clear marked text.
-    if (!usedMarkedRange) {
-        if (![targetClient respondsToSelector:@selector(selectedRange)]) {
-            return NO;
-        }
-        NSRange sel = [targetClient selectedRange];
-        if (sel.location == NSNotFound || sel.location < prevLen) {
-            return NO;
-        }
-        if ([targetClient respondsToSelector:@selector(setMarkedText:selectionRange:replacementRange:)]) {
-            [targetClient setMarkedText:@""
-                         selectionRange:NSMakeRange(0, 0)
-                       replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
-            sel = [targetClient selectedRange];
-            if (sel.location == NSNotFound || sel.location < prevLen) {
-                return NO;
-            }
-        }
+    if (![targetClient respondsToSelector:@selector(selectedRange)]) {
+        return NO;
+    }
+    NSRange sel = [targetClient selectedRange];
+    if (sel.location == NSNotFound || sel.location < prevLen) {
+        return NO;
+    }
 
-        NSRange candidateRange = NSMakeRange(sel.location - prevLen, prevLen);
-        if (supportsStringFromRange) {
-            NSRange actual = NSMakeRange(0, 0);
-            NSString *precedingText = [targetClient stringFromRange:candidateRange actualRange:&actual];
-            if (precedingText && [precedingText isEqualToString:_lastCommittedRawOutput]) {
-                replaceRange = candidateRange;
-            } else if (original.length > 0 && sel.location >= prevLen + original.length) {
-                // Handle stale selectedRange that still includes un-cleared preedit length.
-                NSRange stalePrevRange = NSMakeRange(sel.location - original.length - prevLen, prevLen);
-                NSRange stalePreeditRange = NSMakeRange(sel.location - original.length, original.length);
-                NSString *stalePrevText = [targetClient stringFromRange:stalePrevRange actualRange:&actual];
-                NSString *stalePreeditText = [targetClient stringFromRange:stalePreeditRange actualRange:&actual];
-                if (stalePrevText && [stalePrevText isEqualToString:_lastCommittedRawOutput] &&
-                    stalePreeditText && [stalePreeditText isEqualToString:original]) {
-                    replaceRange = NSMakeRange(stalePrevRange.location, prevLen + original.length);
-                } else {
-                    return NO;
-                }
+    NSRange candidateRange = NSMakeRange(sel.location - prevLen, prevLen);
+    if (supportsStringFromRange) {
+        NSRange actual = NSMakeRange(0, 0);
+        NSString *precedingText = [targetClient stringFromRange:candidateRange actualRange:&actual];
+        if (precedingText && [precedingText isEqualToString:_lastCommittedRawOutput]) {
+            replaceRange = candidateRange;
+        } else if (original.length > 0 && sel.location >= prevLen + original.length) {
+            NSRange stalePrevRange = NSMakeRange(sel.location - original.length - prevLen, prevLen);
+            NSRange stalePreeditRange = NSMakeRange(sel.location - original.length, original.length);
+            NSString *stalePrevText = [targetClient stringFromRange:stalePrevRange actualRange:&actual];
+            NSString *stalePreeditText = [targetClient stringFromRange:stalePreeditRange actualRange:&actual];
+            if (stalePrevText && [stalePrevText isEqualToString:_lastCommittedRawOutput] &&
+                stalePreeditText && [stalePreeditText isEqualToString:original]) {
+                replaceRange = NSMakeRange(stalePrevRange.location, prevLen + original.length);
             } else {
                 return NO;
             }
         } else {
-            replaceRange = candidateRange;
+            return NO;
         }
+    } else {
+        replaceRange = candidateRange;
     }
 
     NSString *combinedPhrase = correction[@"combinedPhrase"];
@@ -889,11 +868,9 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
         [self ensureCandidatesUpToDate];
         NSInteger pressedNumber = characters.integerValue;
         BOOL isCodeScene = (engine.activeScene == PlumeInputSceneCode);
-        NSString *firstCleanCand = _candidates.count > 0 ? [ConversionEngine stripCandidateAnnotation:_candidates.firstObject] : nil;
         BOOL allowDigitSelect = isCandidatesVisible && _candidates.count > 0 &&
                                 (_hasNavigatedCandidates || [bufferedText hasPrefix:@"?"] ||
-                                 (!isCodeScene && bufferedText.length >= 2 &&
-                                  (pressedNumber >= 2 || (firstCleanCand && ![firstCleanCand isEqualToString:bufferedText]))));
+                                 (!isCodeScene && bufferedText.length >= 2));
         if (allowDigitSelect) {
             NSInteger pageSize = 9;
             if (pressedNumber >= 1 && pressedNumber <= pageSize) {

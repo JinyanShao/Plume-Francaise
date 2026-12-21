@@ -2912,6 +2912,28 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
             [grammarPromotedForms addObject:[self candidate:@"se" matchingCaseOfInput:originalInput]];
         }
     }
+    if ([lastCtxWord isEqualToString:@"si"] && [normalized isEqualToString:@"ont"]) {
+        [grammarPromotedForms addObject:[self candidate:@"on" matchingCaseOfInput:originalInput]];
+    }
+    if ([lastCtxWord isEqualToString:@"fruit"] && [normalized isEqualToString:@"mur"]) {
+        [grammarPromotedForms addObject:[self candidate:@"mûr" matchingCaseOfInput:originalInput]];
+    }
+    if (([lastCtxWord isEqualToString:@"veux"] || [lastCtxWord isEqualToString:@"peux"] ||
+         [lastCtxWord isEqualToString:@"dois"] || [lastCtxWord isEqualToString:@"vais"] ||
+         [lastCtxWord isEqualToString:@"vas"] || [lastCtxWord isEqualToString:@"va"]) &&
+        [normalized hasSuffix:@"i"] && normalized.length >= 4) {
+        NSString *irCandidate = [normalized stringByAppendingString:@"r"];
+        __block NSString *irLemma = nil;
+        [[self currentFrenchDatabaseQueue] inDatabase:^(FMDatabase *db) {
+            FMResultSet *r = [db executeQuery:@"SELECT lemma FROM french_conjugations WHERE lemma_normalized = ? LIMIT 1", irCandidate];
+            if ([r next])
+                irLemma = [r stringForColumn:@"lemma"];
+            [r close];
+        }];
+        if (irLemma.length > 0) {
+            [grammarPromotedForms addObject:[self candidate:irLemma matchingCaseOfInput:originalInput]];
+        }
+    }
     if ([normalized isEqualToString:@"ou"] &&
         (([lastCtxWord isEqualToString:@"vas"] || [lastCtxWord isEqualToString:@"va"] ||
           [lastCtxWord isEqualToString:@"est"] || [lastCtxWord isEqualToString:@"es"] ||
@@ -2935,7 +2957,8 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
             prepositionAContextWords = [NSSet setWithArray:@[
                 @"va", @"vas", @"vais", @"allons", @"allez", @"vont",
                 @"c'est", @"c’est", @"est", @"suis", @"es", @"sommes", @"etes", @"sont",
-                @"jusqu", @"face", @"grace", @"quant", @"meeting", @"rendez-vous", @"cours", @"examen"
+                @"jusqu", @"face", @"grace", @"quant", @"meeting", @"rendez-vous", @"cours", @"examen",
+                @"beau", @"chaud", @"froid", @"mal", @"pret", @"prete", @"pret(e)", @"habitue", @"arrive"
             ]];
         });
         if ([avoirVerbContextWords containsObject:lastCtxWord]) {

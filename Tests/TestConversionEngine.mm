@@ -1160,21 +1160,19 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
 }
 
 - (void)testPrecedingArticleCorrectionMarkedRangeAndStaleSelectionSafety {
-    // 1. Real NSTextView / IMKInputSession markedRange atomic replacement:
-    // Even if selectedRange is stale (still at end of preedit), markedRange sits right after "la "
-    // and replaces "la probleme" -> "le problème " in a single atomic insertText without clearing markedText first.
+    // 1. Real NSTextView / TextEdit article replacement:
+    // Clears markedText first so insertText:replacementRange: replaces "la " -> "le problème "
+    // cleanly without NSTextView clamping replacementRange to markedRange ("la le problème ").
     {
         TestInputController *controller = [[TestInputController alloc] init];
         FakeInsertClient *client = [[FakeInsertClient alloc] init];
         client.simulateMarkedRangeInDocument = YES;
         TypeWordAndSpace(controller, client, @"la");
         XCTAssertEqualObjects(client.documentBuffer, @"la ");
-        NSInteger clearsBefore = client.clearMarkedTextCallCount;
 
         TypeWordAndSpace(controller, client, @"probleme");
         XCTAssertEqualObjects(client.documentBuffer, @"le problème ");
         XCTAssertEqual(client.markedRangeValue.location, NSNotFound);
-        XCTAssertEqual(client.clearMarkedTextCallCount, clearsBefore);
     }
 
     // 2. Stale selectedRange where stringFromRange: returns nil after setMarkedText:@"":
