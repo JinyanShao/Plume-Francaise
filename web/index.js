@@ -22,7 +22,7 @@ const I18N = {
     usageIntro: "Commencez à taper après avoir sélectionné Plume Française dans le menu de saisie. La fenêtre des candidats se met à jour au fur et à mesure.",
     usageSpace: "<strong>Espace</strong> — complète automatiquement les accents, élisions et accords reconnus (sans déformer les mots inconnus ou anglais), ou valide le candidat choisi.",
     usageReturn: "<strong>Retour</strong> — insère le texte exactement tel qu'il a été tapé et laisse la touche Retour agir normalement (sauf si vous avez sélectionné un candidat aux flèches ou une recherche <code>?mot</code>).",
-    usageArrows: "<strong>&uarr; / &darr;</strong> et <strong>1&ndash;9</strong> — parcourir les candidats aux flèches puis valider au clavier.",
+    usageArrows: "<strong>&uarr; / &darr;</strong> puis <strong>1&ndash;9</strong> — appuyez sur &uarr;/&darr; pour afficher les numéros 1–9 et choisir un candidat (sinon les chiffres tapent normalement).",
     usageTab: "<strong>Tab</strong> — accepter une suggestion grammaticale (<code>Tab ⇥ ...</code>) lorsqu'elle apparaît.",
     usageUndo: "<strong>Retour arrière (⌫)</strong> — annule la dernière correction automatique en une touche (protège le mot après 2 annulations).",
     usageEsc: "<strong>Échap</strong> — annuler uniquement la composition en cours.",
@@ -31,12 +31,12 @@ const I18N = {
     typingTitle: "Saisie et clavier",
     typingIntro: "Choisissez la disposition physique de votre clavier et le comportement de la barre d'espace.",
     layoutLabel: "Disposition du clavier",
-    layoutUS: "QWERTY (US — recommandé pour taper sans accents)",
+    layoutUS: "QWERTY (US)",
     layoutFR: "AZERTY (Français — Mac)",
     layoutFRPC: "AZERTY (Français — PC)",
     layoutCH: "QWERTZ (Suisse)",
     layoutCA: "QWERTY (Canada)",
-    layoutSys: "Clavier actuel du système",
+    layoutSys: "Clavier actuel du système (par défaut)",
     spaceToggleTitle: "Valider le mot avec Espace",
     spaceToggleDesc: "Ajoute un espace après avoir validé le mot actuel avec Espace ou une touche 1–9.",
     learnerToggleTitle: "Mode d'aide (Apprenant)",
@@ -128,7 +128,7 @@ const I18N = {
     usageIntro: "Start typing after selecting Plume Française from the input menu. The candidate window updates as you type.",
     usageSpace: "<strong>Space</strong> — automatically restores recognized French accents, elisions, and agreements (leaving English and unknown words untouched), or commits the selected candidate.",
     usageReturn: "<strong>Return</strong> — inserts raw text and passes Return through for newlines/sending (unless you navigated candidates with arrow keys or confirmed a <code>?word</code> lookup).",
-    usageArrows: "<strong>&uarr; / &darr;</strong> and <strong>1&ndash;9</strong> — navigate candidates with arrow keys, then confirm.",
+    usageArrows: "<strong>&uarr; / &darr;</strong> then <strong>1&ndash;9</strong> — press &uarr;/&darr; to show 1–9 badges and pick a candidate (otherwise digits type normally).",
     usageTab: "<strong>Tab</strong> — accept a grammar suggestion (<code>Tab ⇥ ...</code>) when shown.",
     usageUndo: "<strong>Backspace (⌫)</strong> — atomically undo the last auto-correction (protects the word after 2 reverts).",
     usageEsc: "<strong>Esc</strong> — cancel only the current composition.",
@@ -137,12 +137,12 @@ const I18N = {
     typingTitle: "Typing & Keyboard",
     typingIntro: "Choose your physical keyboard layout and Spacebar behavior.",
     layoutLabel: "Keyboard layout",
-    layoutUS: "QWERTY (US — recommended for accentless typing)",
+    layoutUS: "QWERTY (US)",
     layoutFR: "AZERTY (French — Mac)",
     layoutFRPC: "AZERTY (French — PC)",
     layoutCH: "QWERTZ (Swiss)",
     layoutCA: "QWERTY (Canadian)",
-    layoutSys: "Current system keyboard",
+    layoutSys: "Current system keyboard (default)",
     spaceToggleTitle: "Commit word with Space",
     spaceToggleDesc: "Appends a trailing space after committing a word with Space or 1–9.",
     learnerToggleTitle: "Learner Assistant Mode",
@@ -340,7 +340,7 @@ async function loadPreference() {
   commitWordWithSpace.checked = Boolean(preference.commitWordWithSpace);
   learnerMode.checked = preference.learnerMode !== undefined ? Boolean(preference.learnerMode) : true;
   genderAgreement.value = preference.genderAgreement || "unspecified";
-  keyboardLayout.value = preference.keyboardLayout || "us";
+  keyboardLayout.value = preference.keyboardLayout || "system";
 }
 
 async function savePreference() {

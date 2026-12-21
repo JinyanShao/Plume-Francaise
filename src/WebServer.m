@@ -93,7 +93,7 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
         ASSISTIVE_PAUSED_KEY : @(assistivePaused),
         LEARNING_LEDGER_ENABLED_KEY : @(learningLedgerEnabled),
         GENDER_AGREEMENT_KEY : [preference stringForKey:GENDER_AGREEMENT_KEY] ?: @"unspecified",
-        KEYBOARD_LAYOUT_KEY : [preference stringForKey:KEYBOARD_LAYOUT_KEY] ?: @"us",
+        KEYBOARD_LAYOUT_KEY : [preference stringForKey:KEYBOARD_LAYOUT_KEY] ?: @"system",
     };
 }
 

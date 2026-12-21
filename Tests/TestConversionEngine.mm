@@ -1794,6 +1794,39 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
     XCTAssertEqual([self.engine errorLedgerEntriesWithLimit:10].count, 1);
     [self.engine removeCorrectionEventForRawInput:@"farmacie" correctedWord:@"pharmacie"];
     XCTAssertEqual([self.engine errorLedgerEntriesWithLimit:10].count, 0);
+
+    // 7. WYSIWYG 1-9 digit rule & non-destructive Esc
+    {
+        TestInputController *controller = [[TestInputController alloc] init];
+        FakeInsertClient *client = [[FakeInsertClient alloc] init];
+        // Typing "bureau" + "1" WITHOUT arrow navigation types literal "bureau1"
+        for (NSString *ch in @[ @"b", @"u", @"r", @"e", @"a", @"u" ]) {
+            [controller onKeyEvent:KeyDownEvent(ch, 0) client:client];
+        }
+        [controller onKeyEvent:KeyDownEvent(@"1", 18) client:client];
+        XCTAssertEqualObjects(client.documentBuffer, @"bureau1");
+
+        // Typing "eus" + ArrowDown + "2" selects candidate #2 ("euskera ")
+        FakeInsertClient *client2 = [[FakeInsertClient alloc] init];
+        TestInputController *controller2 = [[TestInputController alloc] init];
+        for (NSString *ch in @[ @"e", @"u", @"s" ]) {
+            [controller2 onKeyEvent:KeyDownEvent(ch, 0) client:client2];
+        }
+        [controller2 onKeyEvent:KeyDownEvent(@"", 125) client:client2]; // ArrowDown
+        [controller2 onKeyEvent:KeyDownEvent(@"2", 19) client:client2];
+        XCTAssertEqualObjects(client2.documentBuffer, @"euskera ");
+    }
+
+    // 8. Article correction Backspace undo ("la probleme " -> "le problème " -> "la probleme")
+    {
+        TestInputController *controller = [[TestInputController alloc] init];
+        FakeInsertClient *client = [[FakeInsertClient alloc] init];
+        TypeWordAndSpace(controller, client, @"la");
+        TypeWordAndSpace(controller, client, @"probleme");
+        XCTAssertEqualObjects(client.documentBuffer, @"le problème ");
+        XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\x7f", 51) client:client]);
+        XCTAssertEqualObjects(client.documentBuffer, @"la probleme");
+    }
 }
 
 @end

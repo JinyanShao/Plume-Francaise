@@ -2915,6 +2915,9 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
     if ([lastCtxWord isEqualToString:@"si"] && [normalized isEqualToString:@"ont"]) {
         [grammarPromotedForms addObject:[self candidate:@"on" matchingCaseOfInput:originalInput]];
     }
+    if ([lastCtxWord isEqualToString:@"toi"] && [normalized isEqualToString:@"est"]) {
+        [grammarPromotedForms addObject:[self candidate:@"et" matchingCaseOfInput:originalInput]];
+    }
     if ([lastCtxWord isEqualToString:@"fruit"] && [normalized isEqualToString:@"mur"]) {
         [grammarPromotedForms addObject:[self candidate:@"mûr" matchingCaseOfInput:originalInput]];
     }

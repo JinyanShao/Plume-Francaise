@@ -4,6 +4,7 @@
 
 #import "InputApplicationDelegate.h"
 #import "InputController.h"
+#import "PlumeCandidateWindow.h"
 #import "WebServer.h"
 
 extern IMKCandidates *sharedCandidates;
@@ -207,7 +208,7 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
     if (consumedPrefix)
         *consumedPrefix = NO;
 
-    NSString *layoutPref = [preference stringForKey:@"keyboardLayout"] ?: @"us";
+    NSString *layoutPref = [preference stringForKey:@"keyboardLayout"] ?: @"system";
     NSString *targetLayoutID = KeyboardLayoutIdentifierMap()[layoutPref];
     TISInputSourceRef layoutSource = NULL;
 
@@ -369,24 +370,59 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
         return;
     [self ensureCandidatesUpToDate];
     NSString *originalInput = [self originalBuffer];
-    if (originalInput.length == 0 && _pendingGrammarSuggestion != nil) {
-        [sharedCandidates updateCandidates];
-        [sharedCandidates show:kIMKLocateCandidatesBelowHint];
-        [sharedCandidates clearSelection];
+
+    if (originalInput.length == 0 && _pendingGrammarSuggestion != nil && engine.activeScene != PlumeInputSceneCode) {
+        [[PlumeCandidatePanel sharedPanel] hidePanel];
+        if ([sharedCandidates isVisible]) {
+            [sharedCandidates hide];
+        }
+        [PlumeGrammarPillPanel sharedPill].onAccept = ^{
+            InputController *active = [InputController activeController];
+            if (active) {
+                [active tryApplyPendingGrammarSuggestionWithClient:active->_currentClient];
+            }
+        };
+        [PlumeGrammarPillPanel sharedPill].onDismiss = ^{
+            InputController *active = [InputController activeController];
+            if (active) {
+                active->_pendingGrammarSuggestion = nil;
+            }
+        };
+        [[PlumeGrammarPillPanel sharedPill] showSuggestion:_pendingGrammarSuggestion[@"suggestion"]
+                                                    reason:_pendingGrammarSuggestion[@"reason"]
+                                                 forClient:_currentClient];
         return;
     }
+
+    [[PlumeGrammarPillPanel sharedPill] hidePill];
     if (_candidates.count == 0 ||
         (_candidates.count == 1 && !_autoCommitDefault && [_candidates.firstObject isEqualToString:originalInput])) {
+        [[PlumeCandidatePanel sharedPanel] hidePanel];
         if ([sharedCandidates isVisible]) {
             [sharedCandidates hide];
         }
         return;
     }
-    [sharedCandidates updateCandidates];
-    [sharedCandidates show:kIMKLocateCandidatesBelowHint];
-    if (!_autoCommitDefault && !_hasNavigatedCandidates) {
-        [sharedCandidates clearSelection];
-    }
+
+    NSArray<NSString *> *annotated = [engine annotatedDisplayCandidatesForCandidates:_candidates
+                                                                      originalInput:originalInput
+                                                                            context:[self recentContext]];
+    BOOL showDigits = (_hasNavigatedCandidates || ([originalInput hasPrefix:@"?"] && originalInput.length >= 2));
+    NSInteger selectedIdx = MAX(_currentCandidateIndex - 1, 0);
+    [PlumeCandidatePanel sharedPanel].onSelectCandidate = ^(NSString *clickedRaw) {
+        InputController *active = [InputController activeController];
+        if (active) {
+            NSAttributedString *attr = [[NSAttributedString alloc] initWithString:clickedRaw];
+            [active candidateSelected:attr];
+        } else {
+            [[PlumeCandidatePanel sharedPanel] hidePanel];
+        }
+    };
+    [[PlumeCandidatePanel sharedPanel] showCandidates:annotated
+                                        selectedIndex:selectedIdx
+                                           showDigits:showDigits
+                                    autoCommitDefault:_autoCommitDefault
+                                            forClient:_currentClient];
 }
 
 - (void)ensureCandidatesUpToDate {
@@ -502,15 +538,18 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
 
     NSString *combinedPhrase = correction[@"combinedPhrase"];
     NSString *fullReplacement = [combinedPhrase stringByAppendingString:(trailingSuffix ?: @"")];
+    NSString *rawCombinedInput = [NSString stringWithFormat:@"%@%@", _lastCommittedRawOutput, original];
 
     if (_recentWords.count > 0 && correction[@"correctedDeterminer"]) {
         _recentWords[_recentWords.count - 1] = correction[@"correctedDeterminer"];
     }
     [self recordCommittedWord:cleanWord];
-
     [targetClient insertText:fullReplacement replacementRange:replaceRange];
     _lastCommittedSurfaceWord = [cleanWord copy];
     _lastCommittedRawOutput = [fullReplacement copy];
+    _pendingUndoRawInput = [rawCombinedInput copy];
+    _pendingUndoCommittedOutput = [fullReplacement copy];
+    _pendingUndoCleanWord = [cleanWord copy];
     return YES;
 }
 
@@ -584,7 +623,9 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
         _pendingUndoCommittedOutput = nil;
         _pendingUndoCleanWord = nil;
     }
-    _pendingGrammarSuggestion = [engine grammarSuggestionForSentenceTokens:_recentWords];
+    _pendingGrammarSuggestion = (engine.activeScene != PlumeInputSceneCode)
+        ? [engine grammarSuggestionForSentenceTokens:_recentWords]
+        : nil;
     [self reset];
     if (_pendingGrammarSuggestion != nil) {
         [self refreshCandidateWindow];
@@ -650,6 +691,8 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
             _pendingUndoCommittedOutput = nil;
             _pendingUndoCleanWord = nil;
             if (reverted) {
+                _lastCommittedSurfaceWord = nil;
+                _lastCommittedRawOutput = nil;
                 return YES;
             }
         }
@@ -725,10 +768,20 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
         _deadKeyState = 0;
         if (!hasBufferedText) {
             _pendingGrammarSuggestion = nil;
+            [[PlumeGrammarPillPanel sharedPill] hidePill];
+            [[PlumeCandidatePanel sharedPanel] hidePanel];
             if ([self ownsSharedCandidates] && [sharedCandidates isVisible]) {
                 [sharedCandidates hide];
             }
             return NO;
+        }
+        if (_hasNavigatedCandidates) {
+            _hasNavigatedCandidates = NO;
+            _currentCandidateIndex = 1;
+            [self setComposedBuffer:bufferedText];
+            [self showPreeditString:bufferedText];
+            [self refreshCandidateWindow];
+            return YES;
         }
         if (sender) {
             [sender setMarkedText:@""
@@ -741,7 +794,8 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
         return YES;
     }
 
-    BOOL isCandidatesVisible = [self ownsSharedCandidates] && [sharedCandidates isVisible];
+    BOOL isCandidatesVisible = [self ownsSharedCandidates] &&
+                               ([PlumeCandidatePanel sharedPanel].isPanelVisible || [sharedCandidates isVisible]);
     if (isCandidatesVisible && hasBufferedText) {
         if (keyCode == KEY_ARROW_DOWN) {
             [self ensureCandidatesUpToDate];
@@ -756,15 +810,10 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
                 _currentCandidateIndex = MIN(_currentCandidateIndex + 1, (NSInteger)_candidates.count);
             }
             if (_candidates.count > 0 && _currentCandidateIndex >= 1 && _currentCandidateIndex <= (NSInteger)_candidates.count) {
-                NSInteger ident = [sharedCandidates candidateIdentifierAtLineNumber:_currentCandidateIndex - 1];
-                if (ident != NSNotFound && ident >= 0) {
-                    [sharedCandidates selectCandidateWithIdentifier:ident];
-                } else {
-                    [sharedCandidates moveDown:self];
-                }
                 NSString *selCand = _candidates[_currentCandidateIndex - 1];
                 [self setComposedBuffer:selCand];
                 [self showPreeditString:selCand];
+                [self refreshCandidateWindow];
             }
             return YES;
         }
@@ -774,28 +823,37 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
             _hasNavigatedCandidates = YES;
             _currentCandidateIndex = MAX(_currentCandidateIndex - 1, 1);
             if (_candidates.count > 0 && _currentCandidateIndex <= (NSInteger)_candidates.count) {
-                NSInteger ident = [sharedCandidates candidateIdentifierAtLineNumber:_currentCandidateIndex - 1];
-                if (ident != NSNotFound && ident >= 0) {
-                    [sharedCandidates selectCandidateWithIdentifier:ident];
-                } else {
-                    [sharedCandidates moveUp:self];
-                }
                 NSString *selCand = _candidates[_currentCandidateIndex - 1];
                 [self setComposedBuffer:selCand];
                 [self showPreeditString:selCand];
+                [self refreshCandidateWindow];
             }
             return YES;
         }
 
         if (keyCode == KEY_PAGE_DOWN) {
+            [self ensureCandidatesUpToDate];
             _hasNavigatedCandidates = YES;
-            [sharedCandidates pageDown:self];
+            _currentCandidateIndex = MIN(_currentCandidateIndex + 9, (NSInteger)_candidates.count);
+            if (_candidates.count > 0 && _currentCandidateIndex <= (NSInteger)_candidates.count) {
+                NSString *selCand = _candidates[_currentCandidateIndex - 1];
+                [self setComposedBuffer:selCand];
+                [self showPreeditString:selCand];
+                [self refreshCandidateWindow];
+            }
             return YES;
         }
 
         if (keyCode == KEY_PAGE_UP) {
+            [self ensureCandidatesUpToDate];
             _hasNavigatedCandidates = YES;
-            [sharedCandidates pageUp:self];
+            _currentCandidateIndex = MAX(_currentCandidateIndex - 9, 1);
+            if (_candidates.count > 0 && _currentCandidateIndex <= (NSInteger)_candidates.count) {
+                NSString *selCand = _candidates[_currentCandidateIndex - 1];
+                [self setComposedBuffer:selCand];
+                [self showPreeditString:selCand];
+                [self refreshCandidateWindow];
+            }
             return YES;
         }
     }
@@ -867,10 +925,9 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
 
         [self ensureCandidatesUpToDate];
         NSInteger pressedNumber = characters.integerValue;
-        BOOL isCodeScene = (engine.activeScene == PlumeInputSceneCode);
         BOOL allowDigitSelect = isCandidatesVisible && _candidates.count > 0 &&
-                                (_hasNavigatedCandidates || [bufferedText hasPrefix:@"?"] ||
-                                 (!isCodeScene && bufferedText.length >= 2));
+                                (_hasNavigatedCandidates ||
+                                 ([bufferedText hasPrefix:@"?"] && bufferedText.length >= 2));
         if (allowDigitSelect) {
             NSInteger pageSize = 9;
             if (pressedNumber >= 1 && pressedNumber <= pageSize) {
@@ -1024,9 +1081,6 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
                                           originalInput:original
                                          trailingSuffix:punctSuffix
                                                  client:targetClient]) {
-        _pendingUndoRawInput = nil;
-        _pendingUndoCommittedOutput = nil;
-        _pendingUndoCleanWord = nil;
         _pendingGrammarSuggestion = nil;
         [self reset];
         _swallowNextSpaceAfterPunctuation = insertedTrailingSpace;
@@ -1116,6 +1170,8 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
     _swallowNextSpaceAfterPunctuation = NO;
     _candidates = [[NSMutableArray alloc] init];
     if ([self ownsSharedCandidates]) {
+        [[PlumeCandidatePanel sharedPanel] hidePanel];
+        [[PlumeGrammarPillPanel sharedPill] hidePill];
         [sharedCandidates clearSelection];
         [sharedCandidates hide];
         [sharedCandidates setCandidateData:@[]];
@@ -1131,6 +1187,7 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
     _pendingUndoCommittedOutput = nil;
     _pendingUndoCleanWord = nil;
     _pendingGrammarSuggestion = nil;
+    [[PlumeGrammarPillPanel sharedPill] hidePill];
     _sawTechnicalCharInSegment = NO;
     _inTechnicalLine = NO;
 }
@@ -1326,7 +1383,7 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
 - (void)applyKeyboardLayoutForClient:(id)sender {
     if (!sender)
         return;
-    NSString *layoutPref = [preference stringForKey:@"keyboardLayout"] ?: @"us";
+    NSString *layoutPref = [preference stringForKey:@"keyboardLayout"] ?: @"system";
     NSString *layoutIdentifier = KeyboardLayoutIdentifierMap()[layoutPref];
     if ([sender respondsToSelector:@selector(overrideKeyboardWithKeyboardNamed:)]) {
         [sender overrideKeyboardWithKeyboardNamed:layoutIdentifier];
@@ -1426,7 +1483,7 @@ static NSPanel *sOnboardingPanel = nil;
         title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
         title.frame = NSMakeRect(14, 84, width - 50, 18);
 
-        NSTextField *body = [NSTextField wrappingLabelWithString:@"Espace/Space : accents & fix  •  Entrée/Return : brut\n↑↓ / 1–9 : choisir  •  Tab : grammaire  •  ⌫ : annuler  •  ?mot"];
+        NSTextField *body = [NSTextField wrappingLabelWithString:@"Espace/Space : accents & fix  •  Entrée/Return : brut\n↑↓ (+ 1–9) : choisir  •  Tab : grammaire  •  ⌫ : annuler  •  ?mot"];
         body.font = [NSFont systemFontOfSize:11.5];
         body.textColor = [NSColor secondaryLabelColor];
         body.frame = NSMakeRect(14, 38, width - 28, 40);

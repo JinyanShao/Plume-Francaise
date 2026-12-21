@@ -70,7 +70,7 @@ void initPreference() {
     NSDictionary *defaultPrefs = @{
         @"commitWordWithSpace" : @YES,
         @"genderAgreement" : @"unspecified",
-        @"keyboardLayout" : @"us",
+        @"keyboardLayout" : @"system",
         @"learnerMode" : @YES,
     };
     [preference registerDefaults:defaultPrefs];

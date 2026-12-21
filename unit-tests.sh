@@ -64,6 +64,7 @@ done
 
 for mm_file in \
   "${SCRIPT_DIR}/src/ConversionEngine.mm" \
+  "${SCRIPT_DIR}/src/PlumeCandidateWindow.mm" \
   "${SCRIPT_DIR}/src/InputController.mm" \
   "${SCRIPT_DIR}/Tests/CLTRunner/main_test_runner.mm" \
   "${SCRIPT_DIR}/Tests/TestConversionEngine.mm" \

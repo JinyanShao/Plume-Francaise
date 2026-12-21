@@ -1,0 +1,477 @@
+#import "PlumeCandidateWindow.h"
+#import "ConversionEngine.h"
+#import <InputMethodKit/InputMethodKit.h>
+
+static BOOL IsRunningHeadlessTest(void) {
+    return NSClassFromString(@"XCTestCase") != nil;
+}
+
+static BOOL HasValidCaretRect(NSRect r) {
+    return !NSEqualRects(r, NSZeroRect) && r.size.height > 0;
+}
+
+static NSScreen *ScreenForRect(NSRect rect) {
+    for (NSScreen *s in NSScreen.screens) {
+        if (NSIntersectsRect(s.frame, rect) || NSPointInRect(rect.origin, s.frame)) {
+            return s;
+        }
+    }
+    return [NSScreen mainScreen] ?: NSScreen.screens.firstObject;
+}
+
+static NSRect CaretRectForClient(id client) {
+    NSRect caretRect = NSZeroRect;
+    if (client && [client respondsToSelector:@selector(attributesForCharacterIndex:lineHeightRectangle:)]) {
+        @try {
+            [client attributesForCharacterIndex:0 lineHeightRectangle:&caretRect];
+        } @catch (NSException *ignored) {
+            caretRect = NSZeroRect;
+        }
+    }
+    if (!HasValidCaretRect(caretRect) && client && [client respondsToSelector:@selector(firstRectForCharacterRange:actualRange:)]) {
+        @try {
+            caretRect = [client firstRectForCharacterRange:NSMakeRange(0, 0) actualRange:NULL];
+        } @catch (NSException *ignored) {
+            caretRect = NSZeroRect;
+        }
+    }
+    if (!HasValidCaretRect(caretRect)) {
+        NSPoint mouse = [NSEvent mouseLocation];
+        NSScreen *screen = ScreenForRect(NSMakeRect(mouse.x, mouse.y, 1, 1));
+        NSRect vis = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1280, 800);
+        CGFloat x = MIN(MAX(mouse.x, NSMinX(vis) + 20), NSMaxX(vis) - 200);
+        CGFloat y = MIN(MAX(mouse.y, NSMinY(vis) + 60), NSMaxY(vis) - 40);
+        caretRect = NSMakeRect(x, y, 2, 18);
+    }
+    return caretRect;
+}
+
+static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
+    NSScreen *screen = ScreenForRect(caretRect);
+    NSRect vis = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1280, 800);
+    CGFloat x = caretRect.origin.x;
+    if (x + windowSize.width > NSMaxX(vis) - 8) {
+        x = NSMaxX(vis) - windowSize.width - 8;
+    }
+    if (x < NSMinX(vis) + 8) {
+        x = NSMinX(vis) + 8;
+    }
+
+    CGFloat y = caretRect.origin.y - windowSize.height - 4;
+    if (y < NSMinY(vis) + 4) {
+        y = NSMaxY(caretRect) + 4;
+        if (y + windowSize.height > NSMaxY(vis) - 4) {
+            y = NSMaxY(vis) - windowSize.height - 4;
+        }
+    }
+    return NSMakePoint(x, y);
+}
+
+#pragma mark - PlumeCandidateRowView
+
+@interface PlumeCandidateRowView : NSView
+
+@property(nonatomic, copy) NSString *rawCandidate;
+@property(nonatomic, copy) void (^onClick)(NSString *rawCandidate);
+@property(nonatomic, assign) BOOL selected;
+@property(nonatomic, assign) BOOL hovered;
+
+@end
+
+@implementation PlumeCandidateRowView
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    for (NSTrackingArea *area in self.trackingAreas) {
+        [self removeTrackingArea:area];
+    }
+    NSTrackingArea *ta = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                     options:(NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways)
+                                                       owner:self
+                                                    userInfo:nil];
+    [self addTrackingArea:ta];
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+    self.hovered = YES;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    self.hovered = NO;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    if (self.onClick && self.rawCandidate.length > 0) {
+        self.onClick(self.rawCandidate);
+    }
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    [super drawRect:dirtyRect];
+    if (self.selected) {
+        [[NSColor controlAccentColor] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 4, 1) xRadius:6 yRadius:6] fill];
+    } else if (self.hovered) {
+        [[[NSColor labelColor] colorWithAlphaComponent:0.08] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 4, 1) xRadius:6 yRadius:6] fill];
+    }
+}
+
+@end
+
+#pragma mark - PlumeCandidatePanel
+
+@implementation PlumeCandidatePanel {
+    NSPanel *_panel;
+    NSVisualEffectView *_bgView;
+    BOOL _panelVisible;
+}
+
++ (instancetype)sharedPanel {
+    static PlumeCandidatePanel *panel = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        panel = [[PlumeCandidatePanel alloc] init];
+    });
+    return panel;
+}
+
+- (void)ensurePanelCreated {
+    if (_panel || IsRunningHeadlessTest())
+        return;
+    _panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 220, 40)
+                                        styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                                          backing:NSBackingStoreBuffered
+                                            defer:NO];
+    _panel.level = NSPopUpMenuWindowLevel;
+    _panel.opaque = NO;
+    _panel.backgroundColor = [NSColor clearColor];
+    _panel.hasShadow = YES;
+    _panel.hidesOnDeactivate = NO;
+    _panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorTransient;
+
+    _bgView = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 220, 40)];
+    _bgView.material = NSVisualEffectMaterialPopover;
+    _bgView.state = NSVisualEffectStateActive;
+    _bgView.wantsLayer = YES;
+    _bgView.layer.cornerRadius = 10;
+    _bgView.layer.masksToBounds = YES;
+    _bgView.layer.borderWidth = 0.75;
+    _bgView.layer.borderColor = [[NSColor separatorColor] colorWithAlphaComponent:0.35].CGColor;
+    _panel.contentView = _bgView;
+}
+
+- (BOOL)isPanelVisible {
+    return _panelVisible;
+}
+
+- (void)hidePanel {
+    _panelVisible = NO;
+    if (_panel) {
+        [_panel orderOut:nil];
+    }
+}
+
+- (void)showCandidates:(NSArray<NSString *> *)candidates
+         selectedIndex:(NSInteger)selectedIndex
+            showDigits:(BOOL)showDigits
+     autoCommitDefault:(BOOL)autoCommitDefault
+             forClient:(id)client {
+    if (candidates.count == 0) {
+        [self hidePanel];
+        return;
+    }
+
+    _panelVisible = YES;
+    if (IsRunningHeadlessTest()) {
+        return;
+    }
+    [self ensurePanelCreated];
+
+    const NSInteger pageSize = 9;
+    NSInteger clampedSelected = MAX(0, MIN(selectedIndex, (NSInteger)candidates.count - 1));
+    NSInteger pageStart = (clampedSelected / pageSize) * pageSize;
+    NSInteger visibleCount = MIN((NSInteger)candidates.count - pageStart, pageSize);
+    BOOL hasPagination = ((NSInteger)candidates.count > pageSize);
+
+    const CGFloat rowHeight = 26.0;
+    const CGFloat outerPadV = 4.0;
+    const CGFloat footerHeight = hasPagination ? 20.0 : 0.0;
+    const CGFloat badgeWidth = showDigits ? 22.0 : 0.0;
+
+    NSFont *wordFont = [NSFont systemFontOfSize:13.5 weight:NSFontWeightRegular];
+    NSFont *noteFont = [NSFont systemFontOfSize:11.5 weight:NSFontWeightRegular];
+    NSFont *badgeFont = [NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightMedium];
+
+    NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray arrayWithCapacity:visibleCount];
+    CGFloat maxContentWidth = 132.0;
+
+    for (NSInteger i = 0; i < visibleCount; i++) {
+        NSString *raw = candidates[pageStart + i];
+        NSArray<NSString *> *parts = [raw componentsSeparatedByString:PlumeCandidateAnnotationSeparator];
+        NSString *word = parts.firstObject ?: raw;
+        NSString *note = (parts.count > 1) ? parts[1] : @"";
+        [rows addObject:@[ raw, word, note ]];
+
+        CGFloat wWord = [word sizeWithAttributes:@{ NSFontAttributeName : wordFont }].width;
+        CGFloat wNote = note.length > 0 ? ([note sizeWithAttributes:@{ NSFontAttributeName : noteFont }].width + 10.0) : 0.0;
+        CGFloat rowW = 12.0 + badgeWidth + wWord + wNote + 12.0;
+        if (rowW > maxContentWidth) {
+            maxContentWidth = rowW;
+        }
+    }
+
+    CGFloat panelWidth = MIN(MAX(ceil(maxContentWidth), 160.0), 440.0);
+    CGFloat panelHeight = visibleCount * rowHeight + outerPadV * 2.0 + footerHeight;
+
+    [_bgView.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
+    _bgView.frame = NSMakeRect(0, 0, panelWidth, panelHeight);
+
+    __weak __typeof__(self) weakSelf = self;
+    for (NSInteger i = 0; i < visibleCount; i++) {
+        NSArray<NSString *> *row = rows[i];
+        NSString *raw = row[0];
+        NSString *word = row[1];
+        NSString *note = row[2];
+
+        BOOL isSelected = ((pageStart + i) == clampedSelected) && (autoCommitDefault || showDigits);
+        CGFloat rowY = panelHeight - outerPadV - (i + 1) * rowHeight;
+
+        PlumeCandidateRowView *rowView = [[PlumeCandidateRowView alloc] initWithFrame:NSMakeRect(0, rowY, panelWidth, rowHeight)];
+        rowView.rawCandidate = raw;
+        rowView.selected = isSelected;
+        rowView.onClick = ^(NSString *clickedRaw) {
+            if (weakSelf.onSelectCandidate) {
+                weakSelf.onSelectCandidate(clickedRaw);
+            }
+        };
+
+        CGFloat cursorX = 10.0;
+        if (showDigits) {
+            NSTextField *badge = [NSTextField labelWithString:[NSString stringWithFormat:@"%ld", (long)(i + 1)]];
+            badge.font = badgeFont;
+            badge.alignment = NSTextAlignmentCenter;
+            badge.textColor = isSelected ? [NSColor whiteColor] : [NSColor secondaryLabelColor];
+            badge.wantsLayer = YES;
+            badge.layer.cornerRadius = 4.0;
+            badge.layer.backgroundColor = (isSelected
+                                               ? [[NSColor whiteColor] colorWithAlphaComponent:0.22]
+                                               : [[NSColor labelColor] colorWithAlphaComponent:0.07]).CGColor;
+            badge.frame = NSMakeRect(cursorX, 5.0, 16.0, 16.0);
+            [rowView addSubview:badge];
+            cursorX += badgeWidth;
+        }
+
+        CGFloat noteWidth = 0.0;
+        if (note.length > 0) {
+            CGFloat measuredNote = ceil([note sizeWithAttributes:@{ NSFontAttributeName : noteFont }].width) + 2.0;
+            CGFloat maxNote = MAX(60.0, panelWidth - cursorX - 96.0);
+            noteWidth = MIN(measuredNote, maxNote);
+
+            NSTextField *noteLabel = [NSTextField labelWithString:note];
+            noteLabel.font = noteFont;
+            noteLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+            noteLabel.alignment = NSTextAlignmentRight;
+            noteLabel.textColor = isSelected ? [[NSColor whiteColor] colorWithAlphaComponent:0.86] : [NSColor secondaryLabelColor];
+            noteLabel.frame = NSMakeRect(panelWidth - noteWidth - 10.0, 5.0, noteWidth, 16.0);
+            [rowView addSubview:noteLabel];
+        }
+
+        CGFloat wordWidth = MAX(40.0, panelWidth - cursorX - (noteWidth > 0 ? noteWidth + 18.0 : 10.0));
+        NSTextField *wordLabel = [NSTextField labelWithString:word];
+        wordLabel.font = wordFont;
+        wordLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        wordLabel.textColor = isSelected ? [NSColor whiteColor] : [NSColor labelColor];
+        wordLabel.frame = NSMakeRect(cursorX, 4.0, wordWidth, 18.0);
+        [rowView addSubview:wordLabel];
+
+        [_bgView addSubview:rowView];
+    }
+
+    if (hasPagination) {
+        NSInteger totalPages = ((NSInteger)candidates.count + pageSize - 1) / pageSize;
+        NSInteger currentPage = (clampedSelected / pageSize) + 1;
+        NSTextField *pageLabel = [NSTextField labelWithString:[NSString stringWithFormat:@"%ld/%ld  ·  ↑↓", (long)currentPage, (long)totalPages]];
+        pageLabel.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium];
+        pageLabel.textColor = [NSColor tertiaryLabelColor];
+        pageLabel.alignment = NSTextAlignmentRight;
+        pageLabel.frame = NSMakeRect(10.0, 3.0, panelWidth - 20.0, 14.0);
+        [_bgView addSubview:pageLabel];
+    }
+
+    NSRect caretRect = CaretRectForClient(client);
+    NSPoint origin = PositionWindowNearCaret(caretRect, NSMakeSize(panelWidth, panelHeight));
+    [_panel setFrame:NSMakeRect(origin.x, origin.y, panelWidth, panelHeight) display:YES];
+    [_panel orderFrontRegardless];
+}
+
+@end
+
+#pragma mark - PlumeGrammarPillPanel
+
+@interface PlumeGrammarPillView : NSView
+@property(nonatomic, copy) void (^onAccept)(void);
+@end
+
+@implementation PlumeGrammarPillView
+- (void)mouseUp:(NSEvent *)event {
+    if (self.onAccept) {
+        self.onAccept();
+    }
+}
+@end
+
+@implementation PlumeGrammarPillPanel {
+    NSPanel *_panel;
+    NSVisualEffectView *_bgView;
+    BOOL _pillVisible;
+    NSUInteger _token;
+}
+
++ (instancetype)sharedPill {
+    static PlumeGrammarPillPanel *pill = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        pill = [[PlumeGrammarPillPanel alloc] init];
+    });
+    return pill;
+}
+
+- (void)ensurePillCreated {
+    if (_panel || IsRunningHeadlessTest())
+        return;
+    _panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 220, 28)
+                                        styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                                          backing:NSBackingStoreBuffered
+                                            defer:NO];
+    _panel.level = NSPopUpMenuWindowLevel;
+    _panel.opaque = NO;
+    _panel.backgroundColor = [NSColor clearColor];
+    _panel.hasShadow = YES;
+    _panel.hidesOnDeactivate = NO;
+    _panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorTransient;
+
+    _bgView = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 220, 28)];
+    _bgView.material = NSVisualEffectMaterialPopover;
+    _bgView.state = NSVisualEffectStateActive;
+    _bgView.wantsLayer = YES;
+    _bgView.layer.cornerRadius = 14;
+    _bgView.layer.masksToBounds = YES;
+    _bgView.layer.borderWidth = 0.75;
+    _bgView.layer.borderColor = [[NSColor controlAccentColor] colorWithAlphaComponent:0.45].CGColor;
+    _panel.contentView = _bgView;
+}
+
+- (BOOL)isPillVisible {
+    return _pillVisible;
+}
+
+- (void)hidePill {
+    _pillVisible = NO;
+    _token++;
+    if (_panel) {
+        [_panel orderOut:nil];
+    }
+}
+
+- (void)dismissClicked:(id)sender {
+    [self hidePill];
+    if (self.onDismiss) {
+        self.onDismiss();
+    }
+}
+
+- (void)showSuggestion:(NSString *)suggestion reason:(NSString *)reason forClient:(id)client {
+    if (suggestion.length == 0) {
+        [self hidePill];
+        return;
+    }
+    _pillVisible = YES;
+    _token++;
+    NSUInteger activeToken = _token;
+
+    if (IsRunningHeadlessTest()) {
+        return;
+    }
+    [self ensurePillCreated];
+
+    NSFont *tabFont = [NSFont systemFontOfSize:10.5 weight:NSFontWeightSemibold];
+    NSFont *suggFont = [NSFont systemFontOfSize:12.5 weight:NSFontWeightSemibold];
+    NSFont *reasonFont = [NSFont systemFontOfSize:11.5 weight:NSFontWeightRegular];
+
+    CGFloat tabW = 46.0;
+    CGFloat suggW = ceil([suggestion sizeWithAttributes:@{ NSFontAttributeName : suggFont }].width) + 2.0;
+    NSString *reasonText = reason.length > 0 ? [NSString stringWithFormat:@"· %@", reason] : @"";
+    CGFloat reasonW = reasonText.length > 0 ? (ceil([reasonText sizeWithAttributes:@{ NSFontAttributeName : reasonFont }].width) + 2.0) : 0.0;
+
+    CGFloat totalW = MIN(MAX(10.0 + tabW + 6.0 + suggW + (reasonW > 0 ? reasonW + 6.0 : 0.0) + 26.0, 140.0), 380.0);
+    CGFloat pillH = 28.0;
+
+    [_bgView.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
+    _bgView.frame = NSMakeRect(0, 0, totalW, pillH);
+
+    __weak __typeof__(self) weakSelf = self;
+    PlumeGrammarPillView *clickArea = [[PlumeGrammarPillView alloc] initWithFrame:NSMakeRect(0, 0, totalW - 22.0, pillH)];
+    clickArea.onAccept = ^{
+        [weakSelf hidePill];
+        if (weakSelf.onAccept) {
+            weakSelf.onAccept();
+        }
+    };
+
+    NSTextField *tabBadge = [NSTextField labelWithString:@"Tab ⇥"];
+    tabBadge.font = tabFont;
+    tabBadge.alignment = NSTextAlignmentCenter;
+    tabBadge.textColor = [NSColor controlAccentColor];
+    tabBadge.wantsLayer = YES;
+    tabBadge.layer.cornerRadius = 6.0;
+    tabBadge.layer.backgroundColor = [[NSColor controlAccentColor] colorWithAlphaComponent:0.14].CGColor;
+    tabBadge.frame = NSMakeRect(8.0, 5.0, tabW, 18.0);
+    [clickArea addSubview:tabBadge];
+
+    CGFloat x = 8.0 + tabW + 6.0;
+    CGFloat maxSuggW = MIN(suggW, totalW - x - 26.0);
+    NSTextField *suggLabel = [NSTextField labelWithString:suggestion];
+    suggLabel.font = suggFont;
+    suggLabel.textColor = [NSColor labelColor];
+    suggLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    suggLabel.frame = NSMakeRect(x, 5.0, maxSuggW, 18.0);
+    [clickArea addSubview:suggLabel];
+    x += maxSuggW + 6.0;
+
+    if (reasonText.length > 0 && x < totalW - 36.0) {
+        NSTextField *reasonLabel = [NSTextField labelWithString:reasonText];
+        reasonLabel.font = reasonFont;
+        reasonLabel.textColor = [NSColor secondaryLabelColor];
+        reasonLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        reasonLabel.frame = NSMakeRect(x, 6.0, totalW - x - 24.0, 16.0);
+        [clickArea addSubview:reasonLabel];
+    }
+
+    [_bgView addSubview:clickArea];
+
+    NSButton *closeBtn = [NSButton buttonWithTitle:@"×" target:self action:@selector(dismissClicked:)];
+    closeBtn.bordered = NO;
+    closeBtn.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+    closeBtn.frame = NSMakeRect(totalW - 22.0, 4.0, 18.0, 20.0);
+    [_bgView addSubview:closeBtn];
+
+    NSRect caretRect = CaretRectForClient(client);
+    NSPoint origin = PositionWindowNearCaret(caretRect, NSMakeSize(totalW, pillH));
+    [_panel setFrame:NSMakeRect(origin.x, origin.y, totalW, pillH) display:YES];
+    [_panel orderFrontRegardless];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong __typeof__(weakSelf) strongSelf = weakSelf;
+        if (strongSelf && strongSelf->_token == activeToken && strongSelf->_pillVisible) {
+            [strongSelf hidePill];
+            if (strongSelf.onDismiss) {
+                strongSelf.onDismiss();
+            }
+        }
+    });
+}
+
+@end

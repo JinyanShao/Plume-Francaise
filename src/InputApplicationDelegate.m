@@ -31,7 +31,7 @@ static NSString *const kTipsMenuTitle = @"Astuces de saisie";
 - (void)ensureMenuConfigured {
     if (!_menu) {
         _menu = [[NSMenu alloc] initWithTitle:@"Menu"];
-        [_menu addItem:[[NSMenuItem alloc] initWithTitle:@"Préférences" action:nil keyEquivalent:@""]];
+        [_menu addItem:[[NSMenuItem alloc] initWithTitle:@"Préférences…" action:nil keyEquivalent:@""]];
         [_menu addItem:[NSMenuItem separatorItem]];
         [_menu addItem:[[NSMenuItem alloc] initWithTitle:@"Valider le mot avec Espace" action:nil keyEquivalent:@""]];
         [_menu addItem:[[NSMenuItem alloc] initWithTitle:kLearnerModeMenuTitle action:nil keyEquivalent:@""]];
@@ -60,7 +60,10 @@ static NSString *const kTipsMenuTitle = @"Astuces de saisie";
     if (!_menu || _keyboardLayoutItems != nil)
         return;
 
-    NSMenuItem *preferenceMenuItem = [_menu itemWithTitle:@"Préférences"];
+    NSMenuItem *preferenceMenuItem = [_menu itemWithTitle:@"Préférences…"] ?: [_menu itemWithTitle:@"Préférences"];
+    if (preferenceMenuItem) {
+        preferenceMenuItem.title = @"Préférences…";
+    }
     NSMenuItem *aboutMenuItem = [_menu itemWithTitle:@"À propos"];
 
     if (preferenceMenuItem) {
@@ -121,12 +124,12 @@ static NSString *const kTipsMenuTitle = @"Astuces de saisie";
     if (![_menu itemWithTitle:@"Clavier"]) {
         NSMenu *layoutSubmenu = [[NSMenu alloc] initWithTitle:@"Clavier"];
         NSArray<NSArray<NSString *> *> *layoutChoices = @[
+            @[ @"system", @"Clavier du système" ],
             @[ @"us", @"QWERTY (US)" ],
             @[ @"french", @"AZERTY (Français)" ],
             @[ @"french-pc", @"AZERTY (Français – PC)" ],
             @[ @"swiss-french", @"QWERTZ (Suisse)" ],
             @[ @"canadian-french", @"QWERTY (Canada)" ],
-            @[ @"system", @"Clavier du système" ],
         ];
         NSMutableDictionary<NSString *, NSMenuItem *> *itemsByCode = [NSMutableDictionary dictionary];
         for (NSArray<NSString *> *entry in layoutChoices) {
@@ -156,14 +159,15 @@ static NSString *const kTipsMenuTitle = @"Astuces de saisie";
     _commitWordWithSpaceItem.state = [preference boolForKey:kCommitWordWithSpaceKey] ? NSControlStateValueOn : NSControlStateValueOff;
     BOOL learnerEnabled = [preference objectForKey:kLearnerModeKey] ? [preference boolForKey:kLearnerModeKey] : YES;
     _learnerModeItem.state = learnerEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-    _assistivePausedItem.state = [preference boolForKey:kAssistivePausedKey] ? NSControlStateValueOn : NSControlStateValueOff;
+    BOOL paused = [preference boolForKey:kAssistivePausedKey];
+    _assistivePausedItem.state = paused ? NSControlStateValueOn : NSControlStateValueOff;
 
     NSString *gender = [preference stringForKey:kGenderAgreementKey] ?: @"unspecified";
     _genderUnspecifiedItem.state = [gender isEqualToString:@"unspecified"] ? NSControlStateValueOn : NSControlStateValueOff;
     _genderMasculineItem.state = [gender isEqualToString:@"masculine"] ? NSControlStateValueOn : NSControlStateValueOff;
     _genderFeminineItem.state = [gender isEqualToString:@"feminine"] ? NSControlStateValueOn : NSControlStateValueOff;
 
-    NSString *layout = [preference stringForKey:kKeyboardLayoutKey] ?: @"us";
+    NSString *layout = [preference stringForKey:kKeyboardLayoutKey] ?: @"system";
     for (NSString *code in _keyboardLayoutItems) {
         _keyboardLayoutItems[code].state = [code isEqualToString:layout] ? NSControlStateValueOn : NSControlStateValueOff;
     }

@@ -1,0 +1,41 @@
+input	expected	context	category
+salu	salut		spoken_chat_v3
+cava	ça va		spoken_chat_v3
+retar	retard		spoken_chat_v3
+ajd	aujourd’hui		spoken_chat_v3
+tousuite	tout de suite		spoken_chat_v3
+dakor	d’accord		spoken_chat_v3
+esque	est-ce que		spoken_chat_v3
+tkt	t’inquiète		spoken_chat_v3
+bcp	beaucoup		spoken_chat_v3
+mrc	merci		spoken_chat_v3
+poulquoi	pourquoi		fuzzy_l1_v3
+plobleme	problème		fuzzy_l1_v3
+kateau	gâteau		fuzzy_l1_v3
+liviere	rivière		fuzzy_l1_v3
+trafailler	travailler		fuzzy_l1_v3
+chansan	chanson		fuzzy_l1_v3
+kompran	comprends		fuzzy_l1_v3
+eskuse	excuse		fuzzy_l1_v3
+bocou	beaucoup		fuzzy_l1_v3
+londi	lundi		fuzzy_l1_v3
+et	est	il	homophone_v3
+on	ont	ils	homophone_v3
+son	sont	elles	homophone_v3
+ce	se	il	homophone_v3
+ou	où	tu vas	homophone_v3
+a	à	il va	homophone_v3
+deja	déjà		short_word_v3
+apres	après		short_word_v3
+tre	très		short_word_v3
+vreman	vraiment		fuzzy_l1_v3
+fetch	fetch		const data	english_tech_v3
+commit	commit		git	english_tech_v3
+server	server		deploy	english_tech_v3
+status	status		check le	english_tech_v3
+meeting	meeting		avoir un	english_tech_v3
+email	email		envoyer un	english_tech_v3
+debug	debug		mode	english_tech_v3
+return	return		async	english_tech_v3
+config	config		dans le	english_tech_v3
+deadline	deadline		before	english_tech_v3
