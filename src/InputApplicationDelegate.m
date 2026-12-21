@@ -12,6 +12,36 @@ static NSString *const kLearnerModeMenuTitle = @"Mode d’aide (Apprenant)";
 static NSString *const kAssistivePausedMenuTitle = @"Mettre l’assistance en pause";
 static NSString *const kTipsMenuTitle = @"Astuces de saisie";
 
+static NSArray<NSArray<NSString *> *> *PlumeKeyboardLayoutEntries(void) {
+    return @[
+        @[ @"system", @"Clavier du système" ],
+        @[ @"us", @"QWERTY (US)" ],
+        @[ @"french", @"AZERTY (Français)" ],
+        @[ @"french-pc", @"AZERTY (Français – PC)" ],
+        @[ @"swiss-french", @"QWERTZ (Suisse)" ],
+        @[ @"canadian-french", @"QWERTY (Canada)" ],
+    ];
+}
+
+static NSMenuItem *ExtractMenuItemFromSender(id sender) {
+    if ([sender isKindOfClass:[NSMenuItem class]]) {
+        return (NSMenuItem *)sender;
+    }
+    if ([sender isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *dict = (NSDictionary *)sender;
+        id item = dict[@"IMKCommandMenuItem"] ?: dict[@"IMKCommandMenuItemName"];
+        if ([item isKindOfClass:[NSMenuItem class]]) {
+            return (NSMenuItem *)item;
+        }
+        for (id val in dict.allValues) {
+            if ([val isKindOfClass:[NSMenuItem class]]) {
+                return (NSMenuItem *)val;
+            }
+        }
+    }
+    return nil;
+}
+
 @implementation InputApplicationDelegate {
     NSMenuItem *_commitWordWithSpaceItem;
     NSMenuItem *_learnerModeItem;
@@ -25,6 +55,7 @@ static NSString *const kTipsMenuTitle = @"Astuces de saisie";
 
 - (NSMenu *)menu {
     [self ensureMenuConfigured];
+    [self syncMenuItemStates];
     return _menu;
 }
 
@@ -81,7 +112,7 @@ static NSString *const kTipsMenuTitle = @"Astuces de saisie";
     }
 
     _commitWordWithSpaceItem = [_menu itemWithTitle:@"Valider le mot avec Espace"];
-    _commitWordWithSpaceItem.target = self;
+    _commitWordWithSpaceItem.target = nil;
     _commitWordWithSpaceItem.action = @selector(toggleCommitWordWithSpace:);
 
     _learnerModeItem = [_menu itemWithTitle:kLearnerModeMenuTitle];
@@ -90,7 +121,7 @@ static NSString *const kTipsMenuTitle = @"Astuces de saisie";
         NSInteger insertIndex = _commitWordWithSpaceItem ? ([_menu indexOfItem:_commitWordWithSpaceItem] + 1) : 2;
         [_menu insertItem:_learnerModeItem atIndex:MIN(MAX(0, insertIndex), _menu.numberOfItems)];
     }
-    _learnerModeItem.target = self;
+    _learnerModeItem.target = nil;
     _learnerModeItem.action = @selector(toggleLearnerMode:);
 
     _assistivePausedItem = [_menu itemWithTitle:kAssistivePausedMenuTitle];
@@ -99,7 +130,7 @@ static NSString *const kTipsMenuTitle = @"Astuces de saisie";
         NSInteger insertIndex = _learnerModeItem ? ([_menu indexOfItem:_learnerModeItem] + 1) : 3;
         [_menu insertItem:_assistivePausedItem atIndex:MIN(MAX(0, insertIndex), _menu.numberOfItems)];
     }
-    _assistivePausedItem.target = self;
+    _assistivePausedItem.target = nil;
     _assistivePausedItem.action = @selector(toggleAssistivePaused:);
 
     _tipsItem = [_menu itemWithTitle:kTipsMenuTitle];
@@ -108,7 +139,7 @@ static NSString *const kTipsMenuTitle = @"Astuces de saisie";
         NSInteger insertIndex = aboutMenuItem ? [_menu indexOfItem:aboutMenuItem] : _menu.numberOfItems;
         [_menu insertItem:_tipsItem atIndex:MIN(MAX(0, insertIndex), _menu.numberOfItems)];
     }
-    _tipsItem.target = self;
+    _tipsItem.target = nil;
     _tipsItem.action = @selector(showTipsCard:);
 
     NSMenuItem *genreParentItem = [_menu itemWithTitle:@"Genre"];
@@ -117,26 +148,18 @@ static NSString *const kTipsMenuTitle = @"Astuces de saisie";
     _genderMasculineItem = [genreSubmenu itemWithTitle:@"Masculin"];
     _genderFeminineItem = [genreSubmenu itemWithTitle:@"Féminin"];
     for (NSMenuItem *item in @[ _genderUnspecifiedItem, _genderMasculineItem, _genderFeminineItem ]) {
-        item.target = self;
+        item.target = nil;
         item.action = @selector(selectGenderAgreement:);
     }
 
     if (![_menu itemWithTitle:@"Clavier"]) {
         NSMenu *layoutSubmenu = [[NSMenu alloc] initWithTitle:@"Clavier"];
-        NSArray<NSArray<NSString *> *> *layoutChoices = @[
-            @[ @"system", @"Clavier du système" ],
-            @[ @"us", @"QWERTY (US)" ],
-            @[ @"french", @"AZERTY (Français)" ],
-            @[ @"french-pc", @"AZERTY (Français – PC)" ],
-            @[ @"swiss-french", @"QWERTZ (Suisse)" ],
-            @[ @"canadian-french", @"QWERTY (Canada)" ],
-        ];
         NSMutableDictionary<NSString *, NSMenuItem *> *itemsByCode = [NSMutableDictionary dictionary];
-        for (NSArray<NSString *> *entry in layoutChoices) {
+        for (NSArray<NSString *> *entry in PlumeKeyboardLayoutEntries()) {
             NSString *code = entry[0];
             NSString *title = entry[1];
             NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:@selector(selectKeyboardLayout:) keyEquivalent:@""];
-            item.target = self;
+            item.target = nil;
             item.representedObject = code;
             [layoutSubmenu addItem:item];
             itemsByCode[code] = item;
@@ -150,10 +173,11 @@ static NSString *const kTipsMenuTitle = @"Astuces de saisie";
     }
 
     _menu.delegate = self;
+    [self syncMenuItemStates];
 }
 
-- (void)menuWillOpen:(NSMenu *)menu {
-    if (menu != _menu)
+- (void)syncMenuItemStates {
+    if (!_menu)
         return;
 
     _commitWordWithSpaceItem.state = [preference boolForKey:kCommitWordWithSpaceKey] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -173,38 +197,64 @@ static NSString *const kTipsMenuTitle = @"Astuces de saisie";
     }
 }
 
-- (void)toggleCommitWordWithSpace:(NSMenuItem *)sender {
-    [preference setBool:![preference boolForKey:kCommitWordWithSpaceKey] forKey:kCommitWordWithSpaceKey];
+- (void)menuWillOpen:(NSMenu *)menu {
+    if (menu != _menu)
+        return;
+    [self syncMenuItemStates];
 }
 
-- (void)toggleLearnerMode:(NSMenuItem *)sender {
+- (void)toggleCommitWordWithSpace:(id)sender {
+    [preference setBool:![preference boolForKey:kCommitWordWithSpaceKey] forKey:kCommitWordWithSpaceKey];
+    [self syncMenuItemStates];
+}
+
+- (void)toggleLearnerMode:(id)sender {
     BOOL current = [preference objectForKey:kLearnerModeKey] ? [preference boolForKey:kLearnerModeKey] : YES;
     [preference setBool:!current forKey:kLearnerModeKey];
+    [self syncMenuItemStates];
 }
 
-- (void)toggleAssistivePaused:(NSMenuItem *)sender {
+- (void)toggleAssistivePaused:(id)sender {
     [preference setBool:![preference boolForKey:kAssistivePausedKey] forKey:kAssistivePausedKey];
+    [self syncMenuItemStates];
 }
 
-- (void)showTipsCard:(NSMenuItem *)sender {
+- (void)showTipsCard:(id)sender {
     [InputController showOnboardingTips];
 }
 
-- (void)selectGenderAgreement:(NSMenuItem *)sender {
+- (void)selectGenderAgreement:(id)sender {
+    NSMenuItem *item = ExtractMenuItemFromSender(sender);
+    if (!item)
+        return;
     NSDictionary *genderByTitle = @{
         @"Non précisé" : @"unspecified",
         @"Masculin" : @"masculine",
         @"Féminin" : @"feminine",
     };
-    NSString *gender = genderByTitle[sender.title];
-    if (gender)
+    NSString *gender = genderByTitle[item.title];
+    if (gender) {
         [preference setObject:gender forKey:kGenderAgreementKey];
+        [self syncMenuItemStates];
+    }
 }
 
-- (void)selectKeyboardLayout:(NSMenuItem *)sender {
-    NSString *code = sender.representedObject;
-    if ([code isKindOfClass:NSString.class] && code.length > 0) {
+- (void)selectKeyboardLayout:(id)sender {
+    NSMenuItem *item = ExtractMenuItemFromSender(sender);
+    if (!item)
+        return;
+    NSString *code = [item.representedObject isKindOfClass:[NSString class]] ? item.representedObject : nil;
+    if (code.length == 0 && item.title.length > 0) {
+        for (NSArray<NSString *> *entry in PlumeKeyboardLayoutEntries()) {
+            if ([entry[1] isEqualToString:item.title]) {
+                code = entry[0];
+                break;
+            }
+        }
+    }
+    if ([code isKindOfClass:[NSString class]] && code.length > 0) {
         [preference setObject:code forKey:kKeyboardLayoutKey];
+        [self syncMenuItemStates];
         [[NSNotificationCenter defaultCenter] postNotificationName:PlumeKeyboardLayoutDidChangeNotification object:nil];
     }
 }

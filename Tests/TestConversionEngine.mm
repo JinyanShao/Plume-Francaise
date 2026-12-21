@@ -1,4 +1,5 @@
 #import "ConversionEngine.h"
+#import "InputApplicationDelegate.h"
 #import "InputController.h"
 #import "PlumeCandidateWindow.h"
 #import <XCTest/XCTest.h>
@@ -1890,6 +1891,63 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
     // Non-reentrant deactivateServer: still resets context normally.
     [controller deactivateServer:client];
     XCTAssertNil([controller recentContext]);
+}
+
+- (void)testPureFrenchMenuUsesNilTargetsAndControllerDispatchesXPCMenuActions {
+    InputApplicationDelegate *delegate = [[InputApplicationDelegate alloc] init];
+    NSMenu *menu = [delegate menu];
+    XCTAssertNotNil(menu);
+    XCTAssertNotNil([menu itemWithTitle:@"Astuces de saisie"]);
+
+    for (NSMenuItem *item in menu.itemArray) {
+        if (!item.isSeparatorItem && !item.hasSubmenu) {
+            XCTAssertNil(item.target, @"IMK XPC dispatch requires nil target on %@", item.title);
+        }
+        for (NSMenuItem *sub in item.submenu.itemArray) {
+            if (!sub.isSeparatorItem) {
+                XCTAssertNil(sub.target, @"IMK XPC dispatch requires nil target on submenu %@", sub.title);
+            }
+        }
+    }
+
+    InputController *controller = [[InputController alloc] init];
+    XCTAssertTrue([controller respondsToSelector:@selector(showTipsCard:)]);
+    XCTAssertTrue([controller respondsToSelector:@selector(toggleCommitWordWithSpace:)]);
+    XCTAssertTrue([controller respondsToSelector:@selector(toggleLearnerMode:)]);
+    XCTAssertTrue([controller respondsToSelector:@selector(toggleAssistivePaused:)]);
+    XCTAssertTrue([controller respondsToSelector:@selector(selectGenderAgreement:)]);
+    XCTAssertTrue([controller respondsToSelector:@selector(selectKeyboardLayout:)]);
+
+    NSString *savedLayout = [preference stringForKey:@"keyboardLayout"];
+    NSString *savedGender = [preference stringForKey:@"genderAgreement"];
+
+    @try {
+        // Simulate IMK XPC wrapper dictionary without representedObject (title-only survival).
+        NSMenuItem *swissCopy = [[NSMenuItem alloc] initWithTitle:@"QWERTZ (Suisse)" action:@selector(selectKeyboardLayout:) keyEquivalent:@""];
+        [controller performSelector:@selector(selectKeyboardLayout:) withObject:@{ @"IMKCommandMenuItem" : swissCopy }];
+        XCTAssertEqualObjects([preference stringForKey:@"keyboardLayout"], @"swiss-french");
+
+        NSMenuItem *femCopy = [[NSMenuItem alloc] initWithTitle:@"Féminin" action:@selector(selectGenderAgreement:) keyEquivalent:@""];
+        [controller performSelector:@selector(selectGenderAgreement:) withObject:@{ @"IMKCommandMenuItem" : femCopy }];
+        XCTAssertEqualObjects([preference stringForKey:@"genderAgreement"], @"feminine");
+
+        NSMenu *refreshed = [delegate menu];
+        NSMenuItem *clavier = [refreshed itemWithTitle:@"Clavier"];
+        XCTAssertEqual([clavier.submenu itemWithTitle:@"QWERTZ (Suisse)"].state, NSControlStateValueOn);
+        NSMenuItem *genre = [refreshed itemWithTitle:@"Genre"];
+        XCTAssertEqual([genre.submenu itemWithTitle:@"Féminin"].state, NSControlStateValueOn);
+    } @finally {
+        if (savedLayout) {
+            [preference setObject:savedLayout forKey:@"keyboardLayout"];
+        } else {
+            [preference removeObjectForKey:@"keyboardLayout"];
+        }
+        if (savedGender) {
+            [preference setObject:savedGender forKey:@"genderAgreement"];
+        } else {
+            [preference removeObjectForKey:@"genderAgreement"];
+        }
+    }
 }
 
 @end

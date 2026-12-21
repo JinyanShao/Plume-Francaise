@@ -154,6 +154,12 @@ static NSDictionary<NSString *, NSString *> *KeyboardLayoutIdentifierMap(void) {
 
 - (void)showIMEPreferences:(id)sender;
 - (void)clickAbout:(NSMenuItem *)sender;
+- (void)toggleCommitWordWithSpace:(id)sender;
+- (void)toggleLearnerMode:(id)sender;
+- (void)toggleAssistivePaused:(id)sender;
+- (void)showTipsCard:(id)sender;
+- (void)selectGenderAgreement:(id)sender;
+- (void)selectKeyboardLayout:(id)sender;
 - (void)commitFrenchPunctuation:(NSString *)punctuation client:(id)sender;
 - (BOOL)isFrenchApostrophe:(NSString *)characters;
 
@@ -1589,6 +1595,9 @@ static NSPanel *sOnboardingPanel = nil;
         [bg addSubview:body];
         [bg addSubview:prefsBtn];
         [bg addSubview:closeBtn];
+        if (NSApp && NSApp.isHidden) {
+            [NSApp unhideWithoutActivation];
+        }
         panel.contentView = bg;
         [panel displayIfNeeded];
         [panel orderFrontRegardless];
@@ -1614,8 +1623,45 @@ static NSPanel *sOnboardingPanel = nil;
     [InputController showOnboardingTips];
 }
 
+static InputApplicationDelegate *PlumeMenuDelegate(void) {
+    id del = NSApp.delegate;
+    if ([del isKindOfClass:[InputApplicationDelegate class]]) {
+        return (InputApplicationDelegate *)del;
+    }
+    static InputApplicationDelegate *sSharedMenuDelegate = nil;
+    if (!sSharedMenuDelegate) {
+        sSharedMenuDelegate = [[InputApplicationDelegate alloc] init];
+        [sSharedMenuDelegate ensureMenuConfigured];
+    }
+    return sSharedMenuDelegate;
+}
+
 - (void)showIMEPreferences:(id)sender {
     [InputController openPreferencesURL];
+}
+
+- (void)toggleCommitWordWithSpace:(id)sender {
+    [PlumeMenuDelegate() toggleCommitWordWithSpace:sender];
+}
+
+- (void)toggleLearnerMode:(id)sender {
+    [PlumeMenuDelegate() toggleLearnerMode:sender];
+}
+
+- (void)toggleAssistivePaused:(id)sender {
+    [PlumeMenuDelegate() toggleAssistivePaused:sender];
+}
+
+- (void)showTipsCard:(id)sender {
+    [PlumeMenuDelegate() showTipsCard:sender];
+}
+
+- (void)selectGenderAgreement:(id)sender {
+    [PlumeMenuDelegate() selectGenderAgreement:sender];
+}
+
+- (void)selectKeyboardLayout:(id)sender {
+    [PlumeMenuDelegate() selectKeyboardLayout:sender];
 }
 
 - (void)clickAbout:(NSMenuItem *)sender {

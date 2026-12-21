@@ -30,6 +30,14 @@ static void ConfigureGlassView(NSVisualEffectView *view, CGFloat cornerRadius) {
     view.layer.borderWidth = 0.0;
 }
 
+static void EnsureAgentUnhiddenWithoutActivation(void) {
+    // If LaunchServices started the IME hidden (e.g. login/-j) or the user invoked Hide Others,
+    // AppKit refuses to map NSPanel windows onscreen until unhideWithoutActivation is called.
+    if (NSApp && NSApp.isHidden) {
+        [NSApp unhideWithoutActivation];
+    }
+}
+
 static BOOL IsRunningHeadlessTest(void) {
     return NSClassFromString(@"XCTestCase") != nil;
 }
@@ -349,6 +357,7 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
 
     NSRect caretRect = CaretRectForClient(client);
     NSPoint origin = PositionWindowNearCaret(caretRect, NSMakeSize(panelWidth, panelHeight));
+    EnsureAgentUnhiddenWithoutActivation();
     [_panel setFrame:NSMakeRect(origin.x, origin.y, panelWidth, panelHeight) display:YES];
     [_panel displayIfNeeded];
     [_panel orderFrontRegardless];
@@ -507,6 +516,7 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
 
     NSRect caretRect = CaretRectForClient(client);
     NSPoint origin = PositionWindowNearCaret(caretRect, NSMakeSize(totalW, pillH));
+    EnsureAgentUnhiddenWithoutActivation();
     [_panel setFrame:NSMakeRect(origin.x, origin.y, totalW, pillH) display:YES];
     [_panel displayIfNeeded];
     [_panel orderFrontRegardless];
