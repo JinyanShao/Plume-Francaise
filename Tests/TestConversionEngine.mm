@@ -1,5 +1,6 @@
 #import "ConversionEngine.h"
 #import "InputController.h"
+#import "PlumeCandidateWindow.h"
 #import <XCTest/XCTest.h>
 
 extern NSUserDefaults *preference;
@@ -11,6 +12,7 @@ extern NSUserDefaults *preference;
 - (void)candidateSelected:(NSAttributedString *)candidateString;
 - (void)commitFrenchPunctuation:(NSString *)punctuation client:(id)sender;
 - (void)activateServer:(id)sender;
+- (void)deactivateServer:(id)sender;
 - (void)showIMEPreferences:(id)sender;
 @end
 
@@ -24,6 +26,7 @@ extern NSUserDefaults *preference;
 @property(nonatomic) NSRange markedRangeValue;
 @property(nonatomic) NSRange simulatedStaleSelectedRange;
 @property(nonatomic, strong) NSMutableString *documentBuffer;
+@property(nonatomic, copy) void (^onBeforeInsertText)(void);
 @end
 
 @implementation FakeInsertClient
@@ -55,6 +58,9 @@ extern NSUserDefaults *preference;
     return [self.documentBuffer substringWithRange:range];
 }
 - (void)insertText:(id)aString replacementRange:(NSRange)replacementRange {
+    if (self.onBeforeInsertText) {
+        self.onBeforeInsertText();
+    }
     NSString *str = [aString isKindOfClass:[NSAttributedString class]] ? [(NSAttributedString *)aString string] : aString;
     self.insertedText = str;
     self.insertCallCount++;
@@ -1835,6 +1841,55 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
         XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\x7f", 51) client:client]);
         XCTAssertEqualObjects(client.documentBuffer, @"la probleme");
     }
+}
+
+- (void)testReentrantDeactivateDuringInsertTextPreservesContextAndGrammarPill {
+    TestInputController *controller = [[TestInputController alloc] init];
+    FakeInsertClient *client = [[FakeInsertClient alloc] init];
+    __weak TestInputController *weakController = controller;
+    __weak FakeInsertClient *weakClient = client;
+    __block NSInteger reentrantCalls = 0;
+    client.onBeforeInsertText = ^{
+        reentrantCalls++;
+        [weakController deactivateServer:weakClient];
+    };
+    [controller activateServer:client];
+
+    TypeWordAndSpace(controller, client, @"je");
+    TypeWordAndSpace(controller, client, @"vais");
+    TypeWordAndSpace(controller, client, @"a");
+    TypeWordAndSpace(controller, client, @"le");
+
+    XCTAssertEqual(reentrantCalls, 4);
+    XCTAssertEqual(client.insertCallCount, 4);
+    XCTAssertEqualObjects(client.documentBuffer, @"je vais à le ");
+    XCTAssertEqualObjects([controller pendingGrammarSuggestion][@"suggestion"], @"au");
+    XCTAssertTrue([PlumeGrammarPillPanel sharedPill].isPillVisible);
+
+    // Pressing Tab accepts "au" and immediately hides the pill.
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\t", 48) client:client]);
+    XCTAssertEqualObjects(client.documentBuffer, @"je vais au ");
+    XCTAssertEqualObjects([controller recentContext], @"je vais au");
+    XCTAssertNil([controller pendingGrammarSuggestion]);
+    XCTAssertFalse([PlumeGrammarPillPanel sharedPill].isPillVisible);
+
+    // Grammar suggestion after comma (", ") also applies cleanly via Tab and updates context.
+    TypeWordAndSpace(controller, client, @"et");
+    TypeWordAndSpace(controller, client, @"nous");
+    for (NSString *ch in @[ @"m", @"a", @"n", @"g", @"e" ]) {
+        [controller onKeyEvent:KeyDownEvent(ch, 0) client:client];
+    }
+    [controller onKeyEvent:KeyDownEvent(@",", 43) client:client];
+    XCTAssertEqualObjects(client.documentBuffer, @"je vais au et nous mange, ");
+    XCTAssertEqualObjects([controller pendingGrammarSuggestion][@"suggestion"], @"mangeons");
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\t", 48) client:client]);
+    XCTAssertEqualObjects(client.documentBuffer, @"je vais au et nous mangeons, ");
+    XCTAssertEqualObjects([controller recentContext], @"au et nous mangeons");
+    XCTAssertFalse([PlumeGrammarPillPanel sharedPill].isPillVisible);
+
+    // Non-reentrant deactivateServer: still resets context normally.
+    [controller deactivateServer:client];
+    XCTAssertNil([controller recentContext]);
 }
 
 @end

@@ -187,10 +187,7 @@ static NSString *const kTipsMenuTitle = @"Astuces de saisie";
 }
 
 - (void)showTipsCard:(NSMenuItem *)sender {
-    InputController *controller = [InputController activeController];
-    if (controller) {
-        [controller showOnboardingBanner];
-    }
+    [InputController showOnboardingTips];
 }
 
 - (void)selectGenderAgreement:(NSMenuItem *)sender {

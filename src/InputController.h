@@ -26,6 +26,7 @@ extern NSString *const PlumeKeyboardLayoutDidChangeNotification;
     BOOL _sawTechnicalCharInSegment;
     BOOL _inTechnicalLine;
     BOOL _didOverrideKeyboardLayout;
+    BOOL _isCommittingText;
     NSString *_pendingUndoRawInput;
     NSString *_pendingUndoCommittedOutput;
     NSString *_pendingUndoCleanWord;
@@ -33,6 +34,7 @@ extern NSString *const PlumeKeyboardLayoutDidChangeNotification;
 }
 
 + (instancetype)activeController;
++ (void)showOnboardingTips;
 
 - (NSMutableString *)composedBuffer;
 - (void)setComposedBuffer:(NSString *)string;

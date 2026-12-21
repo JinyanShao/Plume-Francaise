@@ -86,6 +86,7 @@ clang++ \
   -framework Cocoa \
   -framework Carbon \
   -framework InputMethodKit \
+  -framework QuartzCore \
   -framework SystemConfiguration \
   -framework CFNetwork \
   -framework Security \

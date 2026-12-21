@@ -1,13 +1,51 @@
 #import "PlumeCandidateWindow.h"
 #import "ConversionEngine.h"
 #import <InputMethodKit/InputMethodKit.h>
+#import <QuartzCore/QuartzCore.h>
+
+static CGFloat MeasureLabelWidth(NSString *text, NSFont *font) {
+    if (text.length == 0)
+        return 0.0;
+    // NSTextField labelWithString: adds ~2pt horizontal cell padding on each side;
+    // adding 8pt prevents short words like "au" from truncating to "...".
+    return ceil([text sizeWithAttributes:@{ NSFontAttributeName : font }].width) + 8.0;
+}
+
+static NSWindowCollectionBehavior PlumePanelCollectionBehavior(void) {
+    return NSWindowCollectionBehaviorCanJoinAllSpaces |
+           NSWindowCollectionBehaviorFullScreenAuxiliary |
+           NSWindowCollectionBehaviorTransient |
+           NSWindowCollectionBehaviorIgnoresCycle;
+}
+
+static void ConfigureGlassView(NSVisualEffectView *view, CGFloat cornerRadius) {
+    view.material = NSVisualEffectMaterialPopover;
+    view.state = NSVisualEffectStateActive;
+    view.wantsLayer = YES;
+    view.layer.cornerRadius = cornerRadius;
+    if (@available(macOS 10.15, *)) {
+        view.layer.cornerCurve = kCACornerCurveContinuous;
+    }
+    view.layer.masksToBounds = YES;
+    view.layer.borderWidth = 0.0;
+}
 
 static BOOL IsRunningHeadlessTest(void) {
     return NSClassFromString(@"XCTestCase") != nil;
 }
 
 static BOOL HasValidCaretRect(NSRect r) {
-    return !NSEqualRects(r, NSZeroRect) && r.size.height > 0;
+    if (!isfinite(r.origin.x) || !isfinite(r.origin.y) ||
+        !isfinite(r.size.width) || !isfinite(r.size.height)) {
+        return NO;
+    }
+    if (r.size.height <= 0 || r.size.height >= 400) {
+        return NO;
+    }
+    if (r.origin.x == 0 && r.origin.y == 0 && r.size.width == 0) {
+        return NO;
+    }
+    return !NSEqualRects(r, NSZeroRect);
 }
 
 static NSScreen *ScreenForRect(NSRect rect) {
@@ -80,6 +118,11 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
 
 @implementation PlumeCandidateRowView
 
+- (NSView *)hitTest:(NSPoint)point {
+    NSPoint local = [self convertPoint:point fromView:self.superview];
+    return NSPointInRect(local, self.bounds) ? self : nil;
+}
+
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     for (NSTrackingArea *area in self.trackingAreas) {
@@ -150,16 +193,10 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
     _panel.backgroundColor = [NSColor clearColor];
     _panel.hasShadow = YES;
     _panel.hidesOnDeactivate = NO;
-    _panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorTransient;
+    _panel.collectionBehavior = PlumePanelCollectionBehavior();
 
     _bgView = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 220, 40)];
-    _bgView.material = NSVisualEffectMaterialPopover;
-    _bgView.state = NSVisualEffectStateActive;
-    _bgView.wantsLayer = YES;
-    _bgView.layer.cornerRadius = 10;
-    _bgView.layer.masksToBounds = YES;
-    _bgView.layer.borderWidth = 0.75;
-    _bgView.layer.borderColor = [[NSColor separatorColor] colorWithAlphaComponent:0.35].CGColor;
+    ConfigureGlassView(_bgView, 10.0);
     _panel.contentView = _bgView;
 }
 
@@ -206,7 +243,7 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
     NSFont *badgeFont = [NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightMedium];
 
     NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray arrayWithCapacity:visibleCount];
-    CGFloat maxContentWidth = 132.0;
+    CGFloat maxContentWidth = 148.0;
 
     for (NSInteger i = 0; i < visibleCount; i++) {
         NSString *raw = candidates[pageStart + i];
@@ -215,15 +252,15 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
         NSString *note = (parts.count > 1) ? parts[1] : @"";
         [rows addObject:@[ raw, word, note ]];
 
-        CGFloat wWord = [word sizeWithAttributes:@{ NSFontAttributeName : wordFont }].width;
-        CGFloat wNote = note.length > 0 ? ([note sizeWithAttributes:@{ NSFontAttributeName : noteFont }].width + 10.0) : 0.0;
-        CGFloat rowW = 12.0 + badgeWidth + wWord + wNote + 12.0;
+        CGFloat wWord = MeasureLabelWidth(word, wordFont);
+        CGFloat wNote = note.length > 0 ? MeasureLabelWidth(note, noteFont) : 0.0;
+        CGFloat rowW = 10.0 + badgeWidth + wWord + (wNote > 0 ? 12.0 + wNote : 0.0) + 10.0;
         if (rowW > maxContentWidth) {
             maxContentWidth = rowW;
         }
     }
 
-    CGFloat panelWidth = MIN(MAX(ceil(maxContentWidth), 160.0), 440.0);
+    CGFloat panelWidth = MIN(MAX(ceil(maxContentWidth), 160.0), 460.0);
     CGFloat panelHeight = visibleCount * rowHeight + outerPadV * 2.0 + footerHeight;
 
     [_bgView.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
@@ -264,22 +301,31 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
             cursorX += badgeWidth;
         }
 
+        CGFloat measuredWord = MeasureLabelWidth(word, wordFont);
+        CGFloat wordWidth = 0.0;
         CGFloat noteWidth = 0.0;
         if (note.length > 0) {
-            CGFloat measuredNote = ceil([note sizeWithAttributes:@{ NSFontAttributeName : noteFont }].width) + 2.0;
-            CGFloat maxNote = MAX(60.0, panelWidth - cursorX - 96.0);
-            noteWidth = MIN(measuredNote, maxNote);
+            CGFloat measuredNote = MeasureLabelWidth(note, noteFont);
+            CGFloat avail = MAX(100.0, panelWidth - cursorX - 10.0 - 12.0);
+            if (measuredWord + measuredNote <= avail) {
+                wordWidth = measuredWord;
+                noteWidth = measuredNote;
+            } else {
+                wordWidth = MIN(measuredWord, MAX(96.0, floor(avail * 0.52)));
+                noteWidth = MAX(60.0, avail - wordWidth);
+            }
 
             NSTextField *noteLabel = [NSTextField labelWithString:note];
             noteLabel.font = noteFont;
             noteLabel.lineBreakMode = NSLineBreakByTruncatingTail;
             noteLabel.alignment = NSTextAlignmentRight;
-            noteLabel.textColor = isSelected ? [[NSColor whiteColor] colorWithAlphaComponent:0.86] : [NSColor secondaryLabelColor];
+            noteLabel.textColor = isSelected ? [[NSColor whiteColor] colorWithAlphaComponent:0.88] : [NSColor secondaryLabelColor];
             noteLabel.frame = NSMakeRect(panelWidth - noteWidth - 10.0, 5.0, noteWidth, 16.0);
             [rowView addSubview:noteLabel];
+        } else {
+            wordWidth = MAX(40.0, panelWidth - cursorX - 10.0);
         }
 
-        CGFloat wordWidth = MAX(40.0, panelWidth - cursorX - (noteWidth > 0 ? noteWidth + 18.0 : 10.0));
         NSTextField *wordLabel = [NSTextField labelWithString:word];
         wordLabel.font = wordFont;
         wordLabel.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -295,7 +341,7 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
         NSInteger currentPage = (clampedSelected / pageSize) + 1;
         NSTextField *pageLabel = [NSTextField labelWithString:[NSString stringWithFormat:@"%ld/%ld  ·  ↑↓", (long)currentPage, (long)totalPages]];
         pageLabel.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium];
-        pageLabel.textColor = [NSColor tertiaryLabelColor];
+        pageLabel.textColor = [NSColor secondaryLabelColor];
         pageLabel.alignment = NSTextAlignmentRight;
         pageLabel.frame = NSMakeRect(10.0, 3.0, panelWidth - 20.0, 14.0);
         [_bgView addSubview:pageLabel];
@@ -304,6 +350,7 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
     NSRect caretRect = CaretRectForClient(client);
     NSPoint origin = PositionWindowNearCaret(caretRect, NSMakeSize(panelWidth, panelHeight));
     [_panel setFrame:NSMakeRect(origin.x, origin.y, panelWidth, panelHeight) display:YES];
+    [_panel displayIfNeeded];
     [_panel orderFrontRegardless];
 }
 
@@ -316,6 +363,12 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
 @end
 
 @implementation PlumeGrammarPillView
+
+- (NSView *)hitTest:(NSPoint)point {
+    NSPoint local = [self convertPoint:point fromView:self.superview];
+    return NSPointInRect(local, self.bounds) ? self : nil;
+}
+
 - (void)mouseUp:(NSEvent *)event {
     if (self.onAccept) {
         self.onAccept();
@@ -351,16 +404,10 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
     _panel.backgroundColor = [NSColor clearColor];
     _panel.hasShadow = YES;
     _panel.hidesOnDeactivate = NO;
-    _panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorTransient;
+    _panel.collectionBehavior = PlumePanelCollectionBehavior();
 
     _bgView = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 220, 28)];
-    _bgView.material = NSVisualEffectMaterialPopover;
-    _bgView.state = NSVisualEffectStateActive;
-    _bgView.wantsLayer = YES;
-    _bgView.layer.cornerRadius = 14;
-    _bgView.layer.masksToBounds = YES;
-    _bgView.layer.borderWidth = 0.75;
-    _bgView.layer.borderColor = [[NSColor controlAccentColor] colorWithAlphaComponent:0.45].CGColor;
+    ConfigureGlassView(_bgView, 14.0);
     _panel.contentView = _bgView;
 }
 
@@ -401,12 +448,12 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
     NSFont *suggFont = [NSFont systemFontOfSize:12.5 weight:NSFontWeightSemibold];
     NSFont *reasonFont = [NSFont systemFontOfSize:11.5 weight:NSFontWeightRegular];
 
-    CGFloat tabW = 46.0;
-    CGFloat suggW = ceil([suggestion sizeWithAttributes:@{ NSFontAttributeName : suggFont }].width) + 2.0;
+    CGFloat tabW = 48.0;
+    CGFloat suggW = MeasureLabelWidth(suggestion, suggFont);
     NSString *reasonText = reason.length > 0 ? [NSString stringWithFormat:@"· %@", reason] : @"";
-    CGFloat reasonW = reasonText.length > 0 ? (ceil([reasonText sizeWithAttributes:@{ NSFontAttributeName : reasonFont }].width) + 2.0) : 0.0;
+    CGFloat reasonW = reasonText.length > 0 ? MeasureLabelWidth(reasonText, reasonFont) : 0.0;
 
-    CGFloat totalW = MIN(MAX(10.0 + tabW + 6.0 + suggW + (reasonW > 0 ? reasonW + 6.0 : 0.0) + 26.0, 140.0), 380.0);
+    CGFloat totalW = MIN(MAX(8.0 + tabW + 8.0 + suggW + (reasonW > 0 ? 4.0 + reasonW : 0.0) + 26.0, 140.0), 440.0);
     CGFloat pillH = 28.0;
 
     [_bgView.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
@@ -431,15 +478,15 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
     tabBadge.frame = NSMakeRect(8.0, 5.0, tabW, 18.0);
     [clickArea addSubview:tabBadge];
 
-    CGFloat x = 8.0 + tabW + 6.0;
-    CGFloat maxSuggW = MIN(suggW, totalW - x - 26.0);
+    CGFloat x = 8.0 + tabW + 8.0;
+    CGFloat maxSuggW = MIN(suggW, MAX(24.0, totalW - x - 26.0));
     NSTextField *suggLabel = [NSTextField labelWithString:suggestion];
     suggLabel.font = suggFont;
     suggLabel.textColor = [NSColor labelColor];
     suggLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     suggLabel.frame = NSMakeRect(x, 5.0, maxSuggW, 18.0);
     [clickArea addSubview:suggLabel];
-    x += maxSuggW + 6.0;
+    x += maxSuggW + 4.0;
 
     if (reasonText.length > 0 && x < totalW - 36.0) {
         NSTextField *reasonLabel = [NSTextField labelWithString:reasonText];
@@ -461,6 +508,7 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
     NSRect caretRect = CaretRectForClient(client);
     NSPoint origin = PositionWindowNearCaret(caretRect, NSMakeSize(totalW, pillH));
     [_panel setFrame:NSMakeRect(origin.x, origin.y, totalW, pillH) display:YES];
+    [_panel displayIfNeeded];
     [_panel orderFrontRegardless];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

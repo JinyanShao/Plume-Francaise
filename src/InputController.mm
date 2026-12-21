@@ -1,6 +1,7 @@
 #import <AppKit/NSSpellChecker.h>
 #import <Carbon/Carbon.h>
 #import <CoreServices/CoreServices.h>
+#import <QuartzCore/QuartzCore.h>
 
 #import "InputApplicationDelegate.h"
 #import "InputController.h"
@@ -288,6 +289,8 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
         }
         break;
     case NSEventTypeKeyDown: {
+        _currentClient = sender;
+        sActiveController = self;
         BOOL hasBufferedText = [self originalBuffer].length > 0;
         if (modifiers & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
             _deadKeyState = 0;
@@ -461,19 +464,33 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
 }
 
 - (NSString *)resolvedTextForAutoCommitWithLearning:(BOOL *)shouldLearn {
-    NSString *original = [self originalBuffer];
+    NSString *original = [[self originalBuffer] copy];
     if (_hasNavigatedCandidates && [self composedBuffer].length > 0) {
         if (shouldLearn)
             *shouldLearn = YES;
-        return [self composedBuffer];
+        return [[self composedBuffer] copy];
     }
     [self ensureCandidatesUpToDate];
     if (shouldLearn)
         *shouldLearn = NO;
     if (_autoCommitDefault && _candidates.count > 0) {
-        return _candidates.firstObject;
+        return [_candidates.firstObject copy];
     }
     return original;
+}
+
+- (void)performClientInsertText:(NSString *)text
+               replacementRange:(NSRange)range
+                         client:(id)targetClient {
+    if (!targetClient)
+        return;
+    BOOL wasCommitting = _isCommittingText;
+    _isCommittingText = YES;
+    @try {
+        [targetClient insertText:text replacementRange:range];
+    } @finally {
+        _isCommittingText = wasCommitting;
+    }
 }
 
 - (BOOL)tryApplyPrecedingArticleCorrectionForWord:(NSString *)cleanWord
@@ -498,59 +515,65 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
 
     // Clear active marked text first so NSTextView/TextEdit applies replacementRange across the preceding word
     // instead of clamping replacement to the markedRange ("la probleme" -> "la le problème").
-    if ([targetClient respondsToSelector:@selector(setMarkedText:selectionRange:replacementRange:)]) {
-        [targetClient setMarkedText:@""
-                     selectionRange:NSMakeRange(0, 0)
-                   replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
-    }
+    BOOL wasCommitting = _isCommittingText;
+    _isCommittingText = YES;
+    @try {
+        if ([targetClient respondsToSelector:@selector(setMarkedText:selectionRange:replacementRange:)]) {
+            [targetClient setMarkedText:@""
+                         selectionRange:NSMakeRange(0, 0)
+                       replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+        }
 
-    if (![targetClient respondsToSelector:@selector(selectedRange)]) {
-        return NO;
-    }
-    NSRange sel = [targetClient selectedRange];
-    if (sel.location == NSNotFound || sel.location < prevLen) {
-        return NO;
-    }
+        if (![targetClient respondsToSelector:@selector(selectedRange)]) {
+            return NO;
+        }
+        NSRange sel = [targetClient selectedRange];
+        if (sel.location == NSNotFound || sel.location < prevLen) {
+            return NO;
+        }
 
-    NSRange candidateRange = NSMakeRange(sel.location - prevLen, prevLen);
-    if (supportsStringFromRange) {
-        NSRange actual = NSMakeRange(0, 0);
-        NSString *precedingText = [targetClient stringFromRange:candidateRange actualRange:&actual];
-        if (precedingText && [precedingText isEqualToString:_lastCommittedRawOutput]) {
-            replaceRange = candidateRange;
-        } else if (original.length > 0 && sel.location >= prevLen + original.length) {
-            NSRange stalePrevRange = NSMakeRange(sel.location - original.length - prevLen, prevLen);
-            NSRange stalePreeditRange = NSMakeRange(sel.location - original.length, original.length);
-            NSString *stalePrevText = [targetClient stringFromRange:stalePrevRange actualRange:&actual];
-            NSString *stalePreeditText = [targetClient stringFromRange:stalePreeditRange actualRange:&actual];
-            if (stalePrevText && [stalePrevText isEqualToString:_lastCommittedRawOutput] &&
-                stalePreeditText && [stalePreeditText isEqualToString:original]) {
-                replaceRange = NSMakeRange(stalePrevRange.location, prevLen + original.length);
+        NSRange candidateRange = NSMakeRange(sel.location - prevLen, prevLen);
+        if (supportsStringFromRange) {
+            NSRange actual = NSMakeRange(0, 0);
+            NSString *precedingText = [targetClient stringFromRange:candidateRange actualRange:&actual];
+            if (precedingText && [precedingText isEqualToString:_lastCommittedRawOutput]) {
+                replaceRange = candidateRange;
+            } else if (original.length > 0 && sel.location >= prevLen + original.length) {
+                NSRange stalePrevRange = NSMakeRange(sel.location - original.length - prevLen, prevLen);
+                NSRange stalePreeditRange = NSMakeRange(sel.location - original.length, original.length);
+                NSString *stalePrevText = [targetClient stringFromRange:stalePrevRange actualRange:&actual];
+                NSString *stalePreeditText = [targetClient stringFromRange:stalePreeditRange actualRange:&actual];
+                if (stalePrevText && [stalePrevText isEqualToString:_lastCommittedRawOutput] &&
+                    stalePreeditText && [stalePreeditText isEqualToString:original]) {
+                    replaceRange = NSMakeRange(stalePrevRange.location, prevLen + original.length);
+                } else {
+                    return NO;
+                }
             } else {
                 return NO;
             }
         } else {
-            return NO;
+            replaceRange = candidateRange;
         }
-    } else {
-        replaceRange = candidateRange;
-    }
 
-    NSString *combinedPhrase = correction[@"combinedPhrase"];
-    NSString *fullReplacement = [combinedPhrase stringByAppendingString:(trailingSuffix ?: @"")];
-    NSString *rawCombinedInput = [NSString stringWithFormat:@"%@%@", _lastCommittedRawOutput, original];
+        NSString *combinedPhrase = correction[@"combinedPhrase"];
+        NSString *fullReplacement = [combinedPhrase stringByAppendingString:(trailingSuffix ?: @"")];
+        NSString *rawCombinedInput = [NSString stringWithFormat:@"%@%@", _lastCommittedRawOutput, original];
 
-    if (_recentWords.count > 0 && correction[@"correctedDeterminer"]) {
-        _recentWords[_recentWords.count - 1] = correction[@"correctedDeterminer"];
+        if (_recentWords.count > 0 && correction[@"correctedDeterminer"]) {
+            _recentWords[_recentWords.count - 1] = correction[@"correctedDeterminer"];
+        }
+        [self recordCommittedWord:cleanWord];
+        [self performClientInsertText:fullReplacement replacementRange:replaceRange client:targetClient];
+        _lastCommittedSurfaceWord = [cleanWord copy];
+        _lastCommittedRawOutput = [fullReplacement copy];
+        _pendingUndoRawInput = [rawCombinedInput copy];
+        _pendingUndoCommittedOutput = [fullReplacement copy];
+        _pendingUndoCleanWord = [cleanWord copy];
+        return YES;
+    } @finally {
+        _isCommittingText = wasCommitting;
     }
-    [self recordCommittedWord:cleanWord];
-    [targetClient insertText:fullReplacement replacementRange:replaceRange];
-    _lastCommittedSurfaceWord = [cleanWord copy];
-    _lastCommittedRawOutput = [fullReplacement copy];
-    _pendingUndoRawInput = [rawCombinedInput copy];
-    _pendingUndoCommittedOutput = [fullReplacement copy];
-    _pendingUndoCleanWord = [cleanWord copy];
-    return YES;
 }
 
 - (void)commitText:(NSString *)text
@@ -558,8 +581,8 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
             recordLearning:(BOOL)recordLearning
     allowArticleCorrection:(BOOL)allowArticleCorrection
                     client:(id)sender {
-    NSString *original = [self originalBuffer];
-    NSString *cleanText = [ConversionEngine stripCandidateAnnotation:text];
+    NSString *original = [[self originalBuffer] copy];
+    NSString *cleanText = [[ConversionEngine stripCandidateAnnotation:text] copy];
     if (cleanText.length == 0)
         cleanText = original;
 
@@ -603,7 +626,13 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
     _deadKeyState = 0;
     _swallowNextSpaceAfterPunctuation = NO;
     _sawTechnicalCharInSegment = NO;
-    [targetClient insertText:output replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+    [self setOriginalBuffer:@""];
+    [self setComposedBuffer:@""];
+    _candidates = [[NSMutableArray alloc] init];
+    if ([self ownsSharedCandidates]) {
+        [[PlumeCandidatePanel sharedPanel] hidePanel];
+    }
+    [self performClientInsertText:output replacementRange:NSMakeRange(NSNotFound, NSNotFound) client:targetClient];
     _lastCommittedSurfaceWord = [cleanText copy];
     _lastCommittedRawOutput = [output copy];
 
@@ -678,7 +707,7 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
                     NSRange actualRange = NSMakeRange(NSNotFound, 0);
                     NSString *preceding = [sender stringFromRange:replaceRange actualRange:&actualRange];
                     if ([preceding isEqualToString:_pendingUndoCommittedOutput]) {
-                        [sender insertText:_pendingUndoRawInput replacementRange:replaceRange];
+                        [self performClientInsertText:_pendingUndoRawInput replacementRange:replaceRange client:sender];
                         [engine recordAutoCorrectionRevertForInput:_pendingUndoRawInput
                                                     committedTarget:_pendingUndoCleanWord];
                         [engine removeCorrectionEventForRawInput:_pendingUndoRawInput
@@ -860,6 +889,7 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
 
     if (!hasBufferedText && (keyCode == KEY_ARROW_UP || keyCode == KEY_ARROW_DOWN)) {
         _pendingGrammarSuggestion = nil;
+        [[PlumeGrammarPillPanel sharedPill] hidePill];
     }
 
     if (keyCode == KEY_TAB || keyCode == KEY_ARROW_LEFT || keyCode == KEY_ARROW_RIGHT ||
@@ -990,7 +1020,7 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
                 NSRange actual = NSMakeRange(0, 0);
                 NSString *prevChar = [sender stringFromRange:prevSpaceRange actualRange:&actual];
                 if ([prevChar isEqualToString:@" "]) {
-                    [sender insertText:characters replacementRange:prevSpaceRange];
+                    [self performClientInsertText:characters replacementRange:prevSpaceRange client:sender];
                     _recentDirectDigits = nil;
                     _lastCommittedRawOutput = nil;
                     return YES;
@@ -1015,7 +1045,7 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
 }
 
 - (void)commitFrenchPunctuation:(NSString *)punctuation client:(id)sender {
-    NSString *original = [self originalBuffer];
+    NSString *original = [[self originalBuffer] copy];
     BOOL isTechnicalPunct = [punctuation isEqualToString:@";"] ||
                             [punctuation isEqualToString:@":"] ||
                             [punctuation isEqualToString:@"?"] ||
@@ -1028,7 +1058,7 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
     BOOL shouldLearn = NO;
     NSString *text = nil;
     if (_hasNavigatedCandidates && [self composedBuffer].length > 0) {
-        text = [self composedBuffer];
+        text = [[self composedBuffer] copy];
         shouldLearn = YES;
     } else if (isTechnical) {
         text = original;
@@ -1038,7 +1068,7 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
     if (text.length == 0)
         text = original;
 
-    NSString *cleanText = [ConversionEngine stripCandidateAnnotation:text];
+    NSString *cleanText = [[ConversionEngine stripCandidateAnnotation:text] copy];
     if (cleanText.length == 0)
         cleanText = original;
 
@@ -1091,7 +1121,13 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
 
     [self recordCommittedWord:cleanText];
     NSString *finalOut = [cleanText stringByAppendingString:punctSuffix];
-    [targetClient insertText:finalOut replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+    [self setOriginalBuffer:@""];
+    [self setComposedBuffer:@""];
+    _candidates = [[NSMutableArray alloc] init];
+    if ([self ownsSharedCandidates]) {
+        [[PlumeCandidatePanel sharedPanel] hidePanel];
+    }
+    [self performClientInsertText:finalOut replacementRange:NSMakeRange(NSNotFound, NSNotFound) client:targetClient];
     _lastCommittedSurfaceWord = [cleanText copy];
     _lastCommittedRawOutput = [finalOut copy];
     if (original.length > 0 && !hadDirectDigits && ![original hasPrefix:@"?"] && ![cleanText isEqualToString:original]) {
@@ -1337,6 +1373,7 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
     NSString *wrong = _pendingGrammarSuggestion[@"wrong"];
     NSString *suggestion = _pendingGrammarSuggestion[@"suggestion"];
     _pendingGrammarSuggestion = nil;
+    [[PlumeGrammarPillPanel sharedPill] hidePill];
     id targetClient = sender ?: _currentClient ?: [self client];
     if (wrong.length > 0 && suggestion.length > 0 &&
         [targetClient respondsToSelector:@selector(selectedRange)] &&
@@ -1344,7 +1381,7 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
         [targetClient respondsToSelector:@selector(insertText:replacementRange:)]) {
         NSRange sel = [targetClient selectedRange];
         if (sel.location != NSNotFound && sel.length == 0) {
-            NSArray<NSString *> *suffixes = @[ @" ", @"" ];
+            NSArray<NSString *> *suffixes = @[ @" ", @", ", @"\u202F; ", @"\u202F: ", @"; ", @": ", @"" ];
             for (NSString *suffix in suffixes) {
                 NSString *candidateWrong = [wrong stringByAppendingString:suffix];
                 NSUInteger len = candidateWrong.length;
@@ -1353,7 +1390,19 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
                     NSRange actual = NSMakeRange(0, 0);
                     NSString *preceding = [targetClient stringFromRange:replaceRange actualRange:&actual];
                     if ([preceding isEqualToString:candidateWrong]) {
-                        [targetClient insertText:[suggestion stringByAppendingString:suffix] replacementRange:replaceRange];
+                        NSString *applied = [suggestion stringByAppendingString:suffix];
+                        [self performClientInsertText:applied replacementRange:replaceRange client:targetClient];
+                        NSUInteger tokensToPop = [wrong containsString:@" "] ? 2 : 1;
+                        while (tokensToPop > 0 && _recentWords.count > 0) {
+                            [_recentWords removeLastObject];
+                            tokensToPop--;
+                        }
+                        [self recordCommittedWord:suggestion];
+                        _lastCommittedSurfaceWord = [suggestion copy];
+                        _lastCommittedRawOutput = [applied copy];
+                        _pendingUndoRawInput = nil;
+                        _pendingUndoCommittedOutput = nil;
+                        _pendingUndoCleanWord = nil;
                         return YES;
                     }
                 }
@@ -1430,6 +1479,9 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
 }
 
 - (void)deactivateServer:(id)sender {
+    if (_isCommittingText) {
+        return;
+    }
     if ([self originalBuffer].length > 0) {
         [self commitComposition:(sender ?: _currentClient)];
     }
@@ -1452,21 +1504,34 @@ static BOOL IsDigitAppendedToInput(NSString *cleanText, NSString *original) {
 
 static NSPanel *sOnboardingPanel = nil;
 
-- (void)dismissOnboardingBanner {
++ (void)openPreferencesURL {
+    NSUInteger port = [WebServer sharedServer].port ?: 62718;
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"http://localhost:%lu/index.html", (unsigned long)port]];
+    NSWorkspaceOpenConfiguration *configuration = [NSWorkspaceOpenConfiguration new];
+    configuration.promptsUserIfNeeded = YES;
+    configuration.createsNewApplicationInstance = NO;
+    [[NSWorkspace sharedWorkspace] openURL:url configuration:configuration completionHandler:^(NSRunningApplication *_Nullable app, NSError *_Nullable error) {
+        if (error) {
+            NSLog(@"Failed to open preferences URL: %@", error.localizedDescription);
+        }
+    }];
+}
+
++ (void)dismissOnboardingTips {
     [sOnboardingPanel orderOut:nil];
     sOnboardingPanel = nil;
 }
 
-- (void)openPreferencesFromBanner:(id)sender {
-    [self dismissOnboardingBanner];
-    [self showIMEPreferences:sender];
++ (void)openPreferencesFromTips:(id)sender {
+    [self dismissOnboardingTips];
+    [self openPreferencesURL];
 }
 
-- (void)showOnboardingBanner {
++ (void)showOnboardingTips {
     if (NSClassFromString(@"XCTestCase") != nil)
         return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        [self dismissOnboardingBanner];
+        [self dismissOnboardingTips];
         NSScreen *screen = [NSScreen mainScreen] ?: NSScreen.screens.firstObject;
         if (!screen)
             return;
@@ -1483,13 +1548,20 @@ static NSPanel *sOnboardingPanel = nil;
         panel.opaque = NO;
         panel.backgroundColor = [NSColor clearColor];
         panel.hasShadow = YES;
-        panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorTransient;
+        panel.hidesOnDeactivate = NO;
+        panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                   NSWindowCollectionBehaviorFullScreenAuxiliary |
+                                   NSWindowCollectionBehaviorTransient |
+                                   NSWindowCollectionBehaviorIgnoresCycle;
 
         NSVisualEffectView *bg = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
         bg.material = NSVisualEffectMaterialPopover;
         bg.state = NSVisualEffectStateActive;
         bg.wantsLayer = YES;
         bg.layer.cornerRadius = 12;
+        if (@available(macOS 10.15, *)) {
+            bg.layer.cornerCurve = kCACornerCurveContinuous;
+        }
         bg.layer.masksToBounds = YES;
 
         NSTextField *title = [NSTextField labelWithString:@"Plume Française — Astuces / Quick Tips"];
@@ -1503,12 +1575,12 @@ static NSPanel *sOnboardingPanel = nil;
 
         NSButton *prefsBtn = [NSButton buttonWithTitle:@"Préférences / Preferences"
                                                 target:self
-                                                action:@selector(openPreferencesFromBanner:)];
+                                                action:@selector(openPreferencesFromTips:)];
         prefsBtn.bezelStyle = NSBezelStyleRounded;
         prefsBtn.controlSize = NSControlSizeSmall;
         prefsBtn.frame = NSMakeRect(12, 8, 178, 22);
 
-        NSButton *closeBtn = [NSButton buttonWithTitle:@"×" target:self action:@selector(dismissOnboardingBanner)];
+        NSButton *closeBtn = [NSButton buttonWithTitle:@"×" target:self action:@selector(dismissOnboardingTips)];
         closeBtn.bordered = NO;
         closeBtn.font = [NSFont systemFontOfSize:15 weight:NSFontWeightMedium];
         closeBtn.frame = NSMakeRect(width - 30, 82, 22, 22);
@@ -1518,20 +1590,32 @@ static NSPanel *sOnboardingPanel = nil;
         [bg addSubview:prefsBtn];
         [bg addSubview:closeBtn];
         panel.contentView = bg;
+        [panel displayIfNeeded];
         [panel orderFrontRegardless];
         sOnboardingPanel = panel;
 
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (sOnboardingPanel == panel) {
-                [self dismissOnboardingBanner];
+                [self dismissOnboardingTips];
             }
         });
     });
 }
 
+- (void)dismissOnboardingBanner {
+    [InputController dismissOnboardingTips];
+}
+
+- (void)openPreferencesFromBanner:(id)sender {
+    [InputController openPreferencesFromTips:sender];
+}
+
+- (void)showOnboardingBanner {
+    [InputController showOnboardingTips];
+}
+
 - (void)showIMEPreferences:(id)sender {
-    NSUInteger port = [WebServer sharedServer].port ?: 62718;
-    [self openUrl:[NSString stringWithFormat:@"http://localhost:%lu/index.html", (unsigned long)port]];
+    [InputController openPreferencesURL];
 }
 
 - (void)clickAbout:(NSMenuItem *)sender {
