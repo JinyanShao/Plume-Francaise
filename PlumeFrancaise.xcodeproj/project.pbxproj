@@ -24,9 +24,11 @@
 		8E90E6AE1DD558B60385D996 /* Pods_Tests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4893615A9331202D81738ED2 /* Pods_Tests.framework */; };
 		DCF77A16FF93189F6E0F9759 /* Pods_PlumeFrancaise.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5FB0BF03D3169932092E2A73 /* Pods_PlumeFrancaise.framework */; };
 		E93074B70A5C264700470842 /* InputMethodKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E93074B60A5C264700470842 /* InputMethodKit.framework */; };
+		6A4652454652454E43480014 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6A4652454652454E43480013 /* QuartzCore.framework */; };
 		6A4652454652454E43480002 /* french.sqlite3 in Resources */ = {isa = PBXBuildFile; fileRef = 6A4652454652454E43480001 /* french.sqlite3 */; };
 		F102C5AA1F4882C80005B03F /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = F102C5A91F4882C80005B03F /* main.mm */; };
 		F102C5AC1F4882D30005B03F /* InputController.mm in Sources */ = {isa = PBXBuildFile; fileRef = F102C5AB1F4882D30005B03F /* InputController.mm */; };
+		6A4652454652454E43480012 /* PlumeCandidateWindow.mm in Sources */ = {isa = PBXBuildFile; fileRef = 6A4652454652454E43480011 /* PlumeCandidateWindow.mm */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -61,6 +63,7 @@
 		389468D41F57C8CE00EF1F5E /* InputApplicationDelegate.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = InputApplicationDelegate.h; path = src/InputApplicationDelegate.h; sourceTree = "<group>"; };
 		389468D51F57C8CE00EF1F5E /* InputApplicationDelegate.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = InputApplicationDelegate.m; path = src/InputApplicationDelegate.m; sourceTree = "<group>"; };
 		38A9EAC622CB424F003CCF52 /* Carbon.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Carbon.framework; path = System/Library/Frameworks/Carbon.framework; sourceTree = SDKROOT; };
+		6A4652454652454E43480013 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
 		38DD40191F5800A400A276CB /* PreferencesMenu.xib */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.xib; path = PreferencesMenu.xib; sourceTree = "<group>"; };
 		4893615A9331202D81738ED2 /* Pods_Tests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Tests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		5FB0BF03D3169932092E2A73 /* Pods_PlumeFrancaise.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_PlumeFrancaise.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -73,6 +76,8 @@
 		6A4652454652454E43480001 /* french.sqlite3 */ = {isa = PBXFileReference; lastKnownFileType = file; name = french.sqlite3; path = dictionary/french.sqlite3; sourceTree = "<group>"; };
 		F102C5A91F4882C80005B03F /* main.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = main.mm; path = src/main.mm; sourceTree = "<group>"; };
 		F102C5AB1F4882D30005B03F /* InputController.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = InputController.mm; path = src/InputController.mm; sourceTree = "<group>"; };
+		6A4652454652454E43480010 /* PlumeCandidateWindow.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PlumeCandidateWindow.h; path = src/PlumeCandidateWindow.h; sourceTree = "<group>"; };
+		6A4652454652454E43480011 /* PlumeCandidateWindow.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PlumeCandidateWindow.mm; path = src/PlumeCandidateWindow.mm; sourceTree = "<group>"; };
 		F1CDA2A41B55180A005086C6 /* InputController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = InputController.h; path = src/InputController.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -93,6 +98,7 @@
 				0D29160819519CE500C4CE58 /* AppKit.framework in Frameworks */,
 				8D11072F0486CEB800E47090 /* Cocoa.framework in Frameworks */,
 				E93074B70A5C264700470842 /* InputMethodKit.framework in Frameworks */,
+				6A4652454652454E43480014 /* QuartzCore.framework in Frameworks */,
 				DCF77A16FF93189F6E0F9759 /* Pods_PlumeFrancaise.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -112,6 +118,8 @@
 				F102C5A91F4882C80005B03F /* main.mm */,
 				F1CDA2A41B55180A005086C6 /* InputController.h */,
 				F102C5AB1F4882D30005B03F /* InputController.mm */,
+				6A4652454652454E43480010 /* PlumeCandidateWindow.h */,
+				6A4652454652454E43480011 /* PlumeCandidateWindow.mm */,
 			);
 			name = Classes;
 			sourceTree = "<group>";
@@ -173,6 +181,7 @@
 			isa = PBXGroup;
 			children = (
 				38A9EAC622CB424F003CCF52 /* Carbon.framework */,
+				6A4652454652454E43480013 /* QuartzCore.framework */,
 				0D29160719519CE500C4CE58 /* AppKit.framework */,
 				1058C7A0FEA54F0111CA2CBB /* Linked Frameworks */,
 				1058C7A2FEA54F0111CA2CBB /* Other Frameworks */,
@@ -416,6 +425,7 @@
 				F102C5AA1F4882C80005B03F /* main.mm in Sources */,
 				389468D61F57C8CE00EF1F5E /* InputApplicationDelegate.m in Sources */,
 				F102C5AC1F4882D30005B03F /* InputController.mm in Sources */,
+				6A4652454652454E43480012 /* PlumeCandidateWindow.mm in Sources */,
 				381CD8C622C60D610098764F /* WebServer.m in Sources */,
 				386E1C0022DC5E9C000C6DCF /* ConversionEngine.mm in Sources */,
 			);
