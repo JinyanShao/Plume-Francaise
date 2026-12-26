@@ -1157,16 +1157,12 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
 - (void)ensureFrenchDatabaseCurrent {
     if (_frenchDatabasePath.length == 0)
         return;
-    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     FMDatabaseQueue *currentQueue = nil;
     ino_t currentInode = 0;
     @synchronized(self) {
         currentQueue = _frenchDbQueue;
         currentInode = _frenchDatabaseInode;
-        if (currentQueue && (now - _lastDatabaseStatCheckTime) < 2.0) {
-            return;
-        }
-        _lastDatabaseStatCheckTime = now;
+        _lastDatabaseStatCheckTime = CFAbsoluteTimeGetCurrent();
     }
     struct stat st;
     if (stat(_frenchDatabasePath.fileSystemRepresentation, &st) == 0 && st.st_size > 0) {
