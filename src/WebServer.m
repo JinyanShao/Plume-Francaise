@@ -15,6 +15,7 @@ NSString *KEYBOARD_LAYOUT_KEY = @"keyboardLayout";
 NSString *LEARNER_MODE_KEY = @"learnerMode";
 NSString *ASSISTIVE_PAUSED_KEY = @"assistivePaused";
 NSString *LEARNING_LEDGER_ENABLED_KEY = @"learningLedgerEnabled";
+NSString *HAS_COMPLETED_INITIAL_SETUP_KEY = @"hasCompletedInitialSetup";
 
 static BOOL IsWebServerRunningUnderXCTest(void) {
     return NSClassFromString(@"XCTestCase") != nil ||
@@ -85,13 +86,16 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
 
 - (NSDictionary *)currentPreferencesPayload {
     BOOL learnerMode = [preference objectForKey:LEARNER_MODE_KEY] ? [preference boolForKey:LEARNER_MODE_KEY] : YES;
+    BOOL commitWordWithSpace = [preference objectForKey:COMMIT_WORD_WITH_SPACE_KEY] ? [preference boolForKey:COMMIT_WORD_WITH_SPACE_KEY] : YES;
     BOOL assistivePaused = [preference objectForKey:ASSISTIVE_PAUSED_KEY] ? [preference boolForKey:ASSISTIVE_PAUSED_KEY] : NO;
     BOOL learningLedgerEnabled = [preference objectForKey:LEARNING_LEDGER_ENABLED_KEY] ? [preference boolForKey:LEARNING_LEDGER_ENABLED_KEY] : YES;
+    BOOL hasCompletedInitialSetup = [preference objectForKey:HAS_COMPLETED_INITIAL_SETUP_KEY] ? [preference boolForKey:HAS_COMPLETED_INITIAL_SETUP_KEY] : NO;
     return @{
-        COMMIT_WORD_WITH_SPACE_KEY : @([preference boolForKey:COMMIT_WORD_WITH_SPACE_KEY]),
+        COMMIT_WORD_WITH_SPACE_KEY : @(commitWordWithSpace),
         LEARNER_MODE_KEY : @(learnerMode),
         ASSISTIVE_PAUSED_KEY : @(assistivePaused),
         LEARNING_LEDGER_ENABLED_KEY : @(learningLedgerEnabled),
+        HAS_COMPLETED_INITIAL_SETUP_KEY : @(hasCompletedInitialSetup),
         GENDER_AGREEMENT_KEY : [preference stringForKey:GENDER_AGREEMENT_KEY] ?: @"unspecified",
         KEYBOARD_LAYOUT_KEY : [preference stringForKey:KEYBOARD_LAYOUT_KEY] ?: @"system",
     };
@@ -142,12 +146,36 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
 
                               id pausedVal = data[ASSISTIVE_PAUSED_KEY];
                               if ([pausedVal isKindOfClass:NSNumber.class]) {
-                                  [preference setBool:[pausedVal boolValue] forKey:ASSISTIVE_PAUSED_KEY];
+                                  BOOL paused = [pausedVal boolValue];
+                                  [preference setBool:paused forKey:ASSISTIVE_PAUSED_KEY];
+                                  if (paused) {
+                                      dispatch_async(dispatch_get_main_queue(), ^{
+                                          InputController *active = [InputController activeController];
+                                          if (active) {
+                                              if ([active originalBuffer].length > 0) {
+                                                  [active commitComposition:nil];
+                                              }
+                                              [active hidePalettes];
+                                          }
+                                      });
+                                  }
                               }
 
                               id ledgerVal = data[LEARNING_LEDGER_ENABLED_KEY];
                               if ([ledgerVal isKindOfClass:NSNumber.class]) {
                                   [preference setBool:[ledgerVal boolValue] forKey:LEARNING_LEDGER_ENABLED_KEY];
+                              }
+
+                              id setupDoneVal = data[HAS_COMPLETED_INITIAL_SETUP_KEY];
+                              if ([setupDoneVal isKindOfClass:NSNumber.class]) {
+                                  BOOL done = [setupDoneVal boolValue];
+                                  [preference setBool:done forKey:HAS_COMPLETED_INITIAL_SETUP_KEY];
+                                  if (done) {
+                                      [preference setBool:YES forKey:@"hasShownOnboarding"];
+                                      dispatch_async(dispatch_get_main_queue(), ^{
+                                          [InputController dismissOnboardingTips];
+                                      });
+                                  }
                               }
 
                               NSSet *validGenders = [NSSet setWithArray:@[ @"unspecified", @"masculine", @"feminine" ]];
@@ -213,6 +241,56 @@ static BOOL VersionIsNewer(NSString *latest, NSString *current) {
                               [engine removeSubstitution:key];
                           }
                           return [GCDWebServerDataResponse responseWithJSONObject:[engine allSubstitutions]];
+                      }];
+
+    [webServer addHandlerForMethod:@"POST"
+                              path:@"/setup/complete"
+                      requestClass:[GCDWebServerDataRequest class]
+                      processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
+                          if (!RequestHasTrustedOrigin(request, weakSelf.port))
+                              return [GCDWebServerErrorResponse responseWithClientError:kGCDWebServerHTTPStatusCode_Forbidden
+                                                                                message:@"Untrusted origin"];
+
+                          NSDictionary *data = ((GCDWebServerDataRequest *)request).jsonObject;
+                          if ([data isKindOfClass:NSDictionary.class]) {
+                              id commitWordVal = data[COMMIT_WORD_WITH_SPACE_KEY];
+                              if ([commitWordVal isKindOfClass:NSNumber.class]) {
+                                  [preference setBool:[commitWordVal boolValue] forKey:COMMIT_WORD_WITH_SPACE_KEY];
+                              }
+                              id learnerModeVal = data[LEARNER_MODE_KEY];
+                              if ([learnerModeVal isKindOfClass:NSNumber.class]) {
+                                  [preference setBool:[learnerModeVal boolValue] forKey:LEARNER_MODE_KEY];
+                              }
+                              id ledgerVal = data[LEARNING_LEDGER_ENABLED_KEY];
+                              if ([ledgerVal isKindOfClass:NSNumber.class]) {
+                                  [preference setBool:[ledgerVal boolValue] forKey:LEARNING_LEDGER_ENABLED_KEY];
+                              }
+                              NSSet *validGenders = [NSSet setWithArray:@[ @"unspecified", @"masculine", @"feminine" ]];
+                              NSString *genderAgreement = data[GENDER_AGREEMENT_KEY];
+                              if ([genderAgreement isKindOfClass:NSString.class] && [validGenders containsObject:genderAgreement]) {
+                                  [preference setObject:genderAgreement forKey:GENDER_AGREEMENT_KEY];
+                              }
+                              NSSet *validLayouts = [NSSet setWithArray:@[
+                                  @"us", @"french", @"french-pc", @"swiss-french", @"canadian-french", @"system"
+                              ]];
+                              NSString *keyboardLayout = data[KEYBOARD_LAYOUT_KEY];
+                              if ([keyboardLayout isKindOfClass:NSString.class] && [validLayouts containsObject:keyboardLayout]) {
+                                  [preference setObject:keyboardLayout forKey:KEYBOARD_LAYOUT_KEY];
+                                  dispatch_async(dispatch_get_main_queue(), ^{
+                                      [[NSNotificationCenter defaultCenter] postNotificationName:PlumeKeyboardLayoutDidChangeNotification object:nil];
+                                  });
+                              }
+                              NSDictionary *profile = data[@"profile"];
+                              if ([profile isKindOfClass:NSDictionary.class]) {
+                                  [engine updateUserProfile:profile];
+                              }
+                          }
+                          [preference setBool:YES forKey:HAS_COMPLETED_INITIAL_SETUP_KEY];
+                          [preference setBool:YES forKey:@"hasShownOnboarding"];
+                          dispatch_async(dispatch_get_main_queue(), ^{
+                              [InputController dismissOnboardingTips];
+                          });
+                          return [GCDWebServerDataResponse responseWithJSONObject:[weakSelf currentPreferencesPayload] ?: @{}];
                       }];
 
     [webServer addHandlerForMethod:@"POST"

@@ -49,7 +49,14 @@ typedef NS_ENUM(NSInteger, PlumeInputScene) {
 - (void)removeSubstitution:(NSString *)key;
 
 - (void)recordWordSelection:(NSString *)word forInput:(NSString *)input;
+- (void)decrementWordSelection:(NSString *)word forInput:(NSString *)input;
 - (void)resetLearnedSelections;
+
+- (NSString *)genderLabelForNormalizedWord:(NSString *)normalizedWord;
+- (NSString *)genderLabelForNormalizedWord:(NSString *)normalizedWord surfaceWord:(NSString *)surfaceWord;
+- (NSArray<NSString *> *)annotatedDisplayCandidatesForCandidates:(NSArray<NSString *> *)candidates
+                                                   originalInput:(NSString *)originalInput
+                                                         context:(NSString *)context;
 
 // Phase 2: Scene awareness, User Control (Suppression), and Personal Language Profile
 + (PlumeInputScene)sceneForBundleIdentifier:(NSString *)bundleIdentifier;

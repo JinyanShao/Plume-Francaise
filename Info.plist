@@ -29,7 +29,7 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSBackgroundOnly</key>
-	<string>NO</string>
+	<false/>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSPrincipalClass</key>
@@ -37,7 +37,7 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Jinyan Shao</string>
 	<key>TICapsLockLanguageSwitchCapable</key>
-	<true/>
+	<false/>
 	<key>TISIconIsTemplate</key>
 	<true/>
 	<key>TISIntendedLanguage</key>

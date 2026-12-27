@@ -1,5 +1,6 @@
 #import "ConversionEngine.h"
 #import "InputApplicationDelegate.h"
+#import "InputController.h"
 #import "WebServer.h"
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
@@ -72,53 +73,64 @@ void initPreference() {
         @"genderAgreement" : @"unspecified",
         @"keyboardLayout" : @"system",
         @"learnerMode" : @YES,
+        @"hasCompletedInitialSetup" : @NO,
     };
     [preference registerDefaults:defaultPrefs];
 }
 
 int main(int argc, char *argv[]) {
-    if (argc > 1 && !strcmp("--deactivate", argv[1])) {
-        deactivateInputSource();
-        return 0;
+    @autoreleasepool {
+        if (argc > 1 && !strcmp("--deactivate", argv[1])) {
+            deactivateInputSource();
+            return 0;
+        }
+
+        if (argc > 1 && !strcmp("--install", argv[1])) {
+            registerInputSource();
+            [NSThread sleepForTimeInterval:0.5];
+            activateInputSource();
+            return 0;
+        }
+
+        initPreference();
+
+        NSString *identifier = [NSBundle mainBundle].bundleIdentifier;
+        IMKServer *server = [[IMKServer alloc] initWithName:(NSString *)kConnectionName bundleIdentifier:identifier];
+
+        sharedCandidates = [[IMKCandidates alloc] initWithServer:server panelType:kIMKSingleColumnScrollingCandidatePanel];
+        if (sharedCandidates) {
+            // Route key events to InputController BEFORE IMKCandidates intercepts Return, arrows,
+            // or top-row keys (essential for Plan A raw Return and AZERTY top-row accented input).
+            [sharedCandidates setAttributes:@{ IMKCandidatesSendServerKeyEventFirst : @YES }];
+            [sharedCandidates setDismissesAutomatically:NO];
+        } else if (!IsRunningTestBundle()) {
+            NSLog(@"Notice: IMKCandidates unavailable; using custom PlumeCandidatePanel.");
+        }
+
+        engine = [ConversionEngine sharedEngine];
+
+        static InputApplicationDelegate *fallbackDelegate = nil;
+        static NSArray *sNibTopLevelObjects = nil;
+        NSArray *nibObjects = nil;
+        if ([[NSBundle mainBundle] loadNibNamed:@"PreferencesMenu" owner:[NSApplication sharedApplication] topLevelObjects:&nibObjects]) {
+            sNibTopLevelObjects = nibObjects;
+        }
+        if (![NSApplication sharedApplication].delegate) {
+            fallbackDelegate = [[InputApplicationDelegate alloc] init];
+            [fallbackDelegate ensureMenuConfigured];
+            [NSApplication sharedApplication].delegate = fallbackDelegate;
+        }
+
+        [[WebServer sharedServer] start];
+
+        if (!IsRunningTestBundle() && ![preference boolForKey:@"hasCompletedInitialSetup"]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                [InputController openInitialSetupIfNeeded];
+                [InputController showOnboardingTips];
+            });
+        }
+
+        [[NSApplication sharedApplication] run];
     }
-
-    if (argc > 1 && !strcmp("--install", argv[1])) {
-        registerInputSource();
-        [NSThread sleepForTimeInterval:0.5];
-        activateInputSource();
-        return 0;
-    }
-
-    initPreference();
-
-    NSString *identifier = [NSBundle mainBundle].bundleIdentifier;
-    IMKServer *server = [[IMKServer alloc] initWithName:(NSString *)kConnectionName bundleIdentifier:identifier];
-
-    sharedCandidates = [[IMKCandidates alloc] initWithServer:server panelType:kIMKSingleColumnScrollingCandidatePanel];
-    if (sharedCandidates) {
-        // Route key events to InputController BEFORE IMKCandidates intercepts Return, arrows,
-        // or top-row keys (essential for Plan A raw Return and AZERTY top-row accented input).
-        [sharedCandidates setAttributes:@{ IMKCandidatesSendServerKeyEventFirst : @YES }];
-        [sharedCandidates setDismissesAutomatically:NO];
-    }
-
-    if (!sharedCandidates && !IsRunningTestBundle()) {
-        NSLog(@"Fatal error: Cannot initialize shared candidate panel with connection %@.", kConnectionName);
-        return -1;
-    }
-
-    engine = [ConversionEngine sharedEngine];
-
-    static InputApplicationDelegate *fallbackDelegate = nil;
-    [[NSBundle mainBundle] loadNibNamed:@"PreferencesMenu" owner:[NSApplication sharedApplication] topLevelObjects:nil];
-    if (![NSApplication sharedApplication].delegate) {
-        fallbackDelegate = [[InputApplicationDelegate alloc] init];
-        [fallbackDelegate ensureMenuConfigured];
-        [NSApplication sharedApplication].delegate = fallbackDelegate;
-    }
-
-    [[WebServer sharedServer] start];
-
-    [[NSApplication sharedApplication] run];
     return 0;
 }

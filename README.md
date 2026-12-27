@@ -49,7 +49,7 @@ A ZIP archive is also available for manual installation in `~/Library/Input Meth
 Start typing in any application after selecting Plume Française as the active input source. The candidate window updates as you type.
 
 - Press Space to auto-complete recognized French accents, elisions, and contextual forms (unknown or English words stay untouched) and insert a space.
-- Press Return to commit the literal text as typed (or commit an arrow-selected candidate without adding a space).
+- Press Return to commit the first candidate (or an arrow-selected candidate) without adding a space or inserting a newline (standalone `?` still passes Return through, and technical fragments keep their literal text).
 - Press the up or down arrow to move through candidates.
 - Press a number from `1` to `9` to select a candidate on the current page.
 - Press Escape while composing to cancel the current word.

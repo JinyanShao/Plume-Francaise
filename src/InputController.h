@@ -27,14 +27,22 @@ extern NSString *const PlumeKeyboardLayoutDidChangeNotification;
     BOOL _inTechnicalLine;
     BOOL _didOverrideKeyboardLayout;
     BOOL _isCommittingText;
+    BOOL _deactivatedDuringCommit;
+    BOOL _suppressGrammarPillForCommit;
+    NSString *_preOverrideKeyboardLayoutID;
     NSString *_pendingUndoRawInput;
     NSString *_pendingUndoCommittedOutput;
     NSString *_pendingUndoCleanWord;
+    NSString *_pendingUndoArticleSuppressionKey;
+    NSString *_pendingUndoLedgerRawWord;
+    NSString *_pendingUndoReplacedPrefix;
     NSDictionary<NSString *, NSString *> *_pendingGrammarSuggestion;
 }
 
 + (instancetype)activeController;
 + (void)showOnboardingTips;
++ (void)dismissOnboardingTips;
++ (void)openInitialSetupIfNeeded;
 
 - (NSMutableString *)composedBuffer;
 - (void)setComposedBuffer:(NSString *)string;

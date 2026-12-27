@@ -178,6 +178,7 @@ static NSEvent *KeyDownEvent(NSString *chars, unsigned short keyCode) {
     [preference setObject:@"us" forKey:@"keyboardLayout"];
     [preference setBool:YES forKey:@"commitWordWithSpace"];
     [preference setBool:YES forKey:@"learnerMode"];
+    [preference setBool:YES forKey:@"hasCompletedInitialSetup"];
     [preference removeObjectForKey:@"hasShownOnboarding"];
 }
 
@@ -635,13 +636,29 @@ static NSEvent *KeyDownEvent(NSString *chars, unsigned short keyCode) {
     TestInputController *controller = [[TestInputController alloc] init];
     FakeInsertClient *client = [[FakeInsertClient alloc] init];
 
-    // Unnavigated Return commits raw ASCII ("git" stays "git", not "gît") and returns NO
-    // so Return passes through to the host app for newline / message send.
+    // Unnavigated Return commits the first candidate without a trailing space and returns YES
+    // (swallowing Return so it matches standard pinyin IME behavior without accidental newline/send).
     [controller setOriginalBuffer:@"git"];
     NSArray *cands = [controller candidates:client];
+    NSString *firstGit = [[ConversionEngine stripCandidateAnnotation:cands.firstObject] copy];
     [controller candidateSelectionChanged:[[NSAttributedString alloc] initWithString:cands.firstObject]];
-    XCTAssertFalse([controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client]);
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client]);
+    XCTAssertEqualObjects(client.insertedText, firstGit);
     XCTAssertEqualObjects(client.insertedText, @"git");
+
+    // Unnavigated Return on "ecole" commits first candidate "école" without trailing space and returns YES.
+    [controller setOriginalBuffer:@"ecole"];
+    cands = [controller candidates:client];
+    NSString *firstEcole = [[ConversionEngine stripCandidateAnnotation:cands.firstObject] copy];
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client]);
+    XCTAssertEqualObjects(client.insertedText, firstEcole);
+    XCTAssertEqualObjects(client.insertedText, @"école");
+
+    // Keypad Enter (keyCode 76) also commits the first candidate without trailing space and returns YES.
+    [controller setOriginalBuffer:@"ecole"];
+    cands = [controller candidates:client];
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\r", 76) client:client]);
+    XCTAssertEqualObjects(client.insertedText, @"école");
 
     // Navigated Return commits the chosen candidate without trailing space.
     [controller setOriginalBuffer:@"ecole"];
@@ -650,6 +667,15 @@ static NSEvent *KeyDownEvent(NSString *chars, unsigned short keyCode) {
     [controller candidateSelectionChanged:[[NSAttributedString alloc] initWithString:cands.firstObject]];
     XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client]);
     XCTAssertEqualObjects(client.insertedText, @"école");
+
+    // Technical segment (e.g., code/identifier with "_") preserves raw text without trailing space and swallows Return.
+    [controller resetContext];
+    client.documentBuffer = [NSMutableString string];
+    for (NSString *ch in @[ @"f", @"o", @"o", @"_", @"b", @"a", @"r" ]) {
+        [controller onKeyEvent:KeyDownEvent(ch, 0) client:client];
+    }
+    XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client]);
+    XCTAssertEqualObjects(client.documentBuffer, @"foo_bar");
 }
 
 - (void)testEscapePassesThroughWhenIdleAndNeverDeletesDocumentSelection {
@@ -1209,8 +1235,8 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
         XCTAssertEqualObjects(client.documentBuffer, @"la problème ");
     }
 
-    // 3. "la" + Return + manual Space + "probleme" + Space -> "le problème "
-    // 3. Return passes through (returns NO) and resets context so "la" on a previous line is NOT rewritten by "probleme" on the next line.
+    // 3. First Return commits "la" and swallows Return (YES); second Return (empty buffer)
+    //    passes through (NO) and resets context so "la" on a previous line is NOT rewritten by "probleme" on the next line.
     {
         TestInputController *controller = [[TestInputController alloc] init];
         FakeInsertClient *client = [[FakeInsertClient alloc] init];
@@ -1219,6 +1245,7 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
             NSString *ch = [la substringWithRange:NSMakeRange(i, 1)];
             XCTAssertTrue([controller onKeyEvent:KeyDownEvent(ch, 0) client:client]);
         }
+        XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client]);
         XCTAssertFalse([controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client]);
         [client.documentBuffer appendString:@"\n"];
 
@@ -1357,7 +1384,7 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
         XCTAssertEqualObjects(client.documentBuffer, @"du thé ");
     }
 
-    // 2. Unnavigated Return after "la " + "probleme" commits raw "probleme" WITHOUT half-correcting "la" -> "le".
+    // 2. Unnavigated Return after "la " + "probleme" commits first candidate "problème" (with full agreement "le problème") without trailing space and swallows Return.
     {
         TestInputController *controller = [[TestInputController alloc] init];
         FakeInsertClient *client = [[FakeInsertClient alloc] init];
@@ -1366,11 +1393,11 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
             NSString *ch = [@"probleme" substringWithRange:NSMakeRange(i, 1)];
             [controller onKeyEvent:KeyDownEvent(ch, 0) client:client];
         }
-        [controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client];
-        XCTAssertEqualObjects(client.documentBuffer, @"la probleme");
+        XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client]);
+        XCTAssertEqualObjects(client.documentBuffer, @"le problème");
     }
 
-    // 3. Offline "?deadline" + Return commits "date limite" cleanly.
+    // 3. Offline "?deadline" + Return commits "date limite" cleanly and swallows Return.
     {
         TestInputController *controller = [[TestInputController alloc] init];
         FakeInsertClient *client = [[FakeInsertClient alloc] init];
@@ -1379,7 +1406,7 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
             NSString *ch = [@"deadline" substringWithRange:NSMakeRange(i, 1)];
             [controller onKeyEvent:KeyDownEvent(ch, 0) client:client];
         }
-        [controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client];
+        XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client]);
         XCTAssertEqualObjects(client.documentBuffer, @"date limite");
     }
 
@@ -1621,14 +1648,14 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
         TypeWordAndSpace(controller, client, @"aide");
         XCTAssertEqualObjects(client.documentBuffer, @"N’oublie pas que nous a aidé ");
 
-        // Shorthand "cdlt" + Space expands, while "cdlt" + Return commits raw "cdlt" and passes Return through:
+        // Shorthand "cdlt" + Return commits first candidate "Cordialement," without trailing space and swallows Return:
         [controller resetContext];
         client.documentBuffer = [NSMutableString string];
         for (NSString *ch in @[ @"c", @"d", @"l", @"t" ]) {
             [controller onKeyEvent:KeyDownEvent(ch, 0) client:client];
         }
-        XCTAssertFalse([controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client]);
-        XCTAssertEqualObjects(client.documentBuffer, @"cdlt");
+        XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client]);
+        XCTAssertEqualObjects(client.documentBuffer, @"Cordialement,");
 
         // Technical terms & code:
         for (NSString *term in @[ @"API", @"JSON", @"kubectl" ]) {
@@ -1810,18 +1837,27 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
     [self.engine removeCorrectionEventForRawInput:@"farmacie" correctedWord:@"pharmacie"];
     XCTAssertEqual([self.engine errorLedgerEntriesWithLimit:10].count, 0);
 
-    // 7. WYSIWYG 1-9 digit rule & non-destructive Esc
+    // 7. Always-on 1-9 digit selection & Space picks candidate #1 (e.g. "je veu" + Space -> "je veux ", "je veu" + 2 -> "je veuille ")
     {
         TestInputController *controller = [[TestInputController alloc] init];
         FakeInsertClient *client = [[FakeInsertClient alloc] init];
-        // Typing "bureau" + "1" WITHOUT arrow navigation types literal "bureau1"
-        for (NSString *ch in @[ @"b", @"u", @"r", @"e", @"a", @"u" ]) {
+        TypeWordAndSpace(controller, client, @"je");
+        for (NSString *ch in @[ @"v", @"e", @"u" ]) {
             [controller onKeyEvent:KeyDownEvent(ch, 0) client:client];
         }
-        [controller onKeyEvent:KeyDownEvent(@"1", 18) client:client];
-        XCTAssertEqualObjects(client.documentBuffer, @"bureau1");
+        [controller onKeyEvent:KeyDownEvent(@" ", 49) client:client];
+        XCTAssertEqualObjects(client.documentBuffer, @"je veux ");
 
-        // Typing "eus" + ArrowDown + "2" selects candidate #2 ("euskera ")
+        [controller resetContext];
+        client.documentBuffer = [NSMutableString string];
+        TypeWordAndSpace(controller, client, @"je");
+        for (NSString *ch in @[ @"v", @"e", @"u" ]) {
+            [controller onKeyEvent:KeyDownEvent(ch, 0) client:client];
+        }
+        [controller onKeyEvent:KeyDownEvent(@"2", 19) client:client];
+        XCTAssertEqualObjects(client.documentBuffer, @"je veuille ");
+
+        // Typing "eus" + ArrowDown (jumps straight to #2 since #1 is pre-highlighted) + "2" selects #2 ("euskera ")
         FakeInsertClient *client2 = [[FakeInsertClient alloc] init];
         TestInputController *controller2 = [[TestInputController alloc] init];
         for (NSString *ch in @[ @"e", @"u", @"s" ]) {
@@ -1893,6 +1929,152 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
     XCTAssertNil([controller recentContext]);
 }
 
+- (void)testEverydayFrenchAccentsEnglishSafetyAndUXPolish {
+    // 1. Essential French words accepted as loanwords by macOS English spellchecker must auto-accent:
+    for (NSArray<NSString *> *pair in @[
+        @[ @"tres", @"très" ],
+        @[ @"voila", @"voilà" ],
+        @[ @"meme", @"même" ],
+        @[ @"tete", @"tête" ],
+        @[ @"fete", @"fête" ],
+        @[ @"plait", @"plaît" ],
+        @[ @"premiere", @"première" ],
+        @[ @"bebe", @"bébé" ],
+        @[ @"numero", @"numéro" ],
+        @[ @"genial", @"génial" ],
+        @[ @"memoire", @"mémoire" ],
+        @[ @"slt", @"salut" ],
+    ]) {
+        BOOL ac = NO;
+        NSArray *cands = [self.engine getFrenchCandidates:pair[0] context:nil autoCommitDefault:&ac];
+        XCTAssertTrue(ac, @"%@ should auto-commit", pair[0]);
+        XCTAssertEqualObjects(cands.firstObject, pair[1], @"%@ should resolve to %@", pair[0], pair[1]);
+    }
+    // English "this meme" keeps "meme", while French contexts restore café/téléphone/âge:
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"meme" context:@"this" autoCommitDefault:NULL].firstObject, @"meme");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"cafe" context:@"un bon" autoCommitDefault:NULL].firstObject, @"café");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"telephone" context:@"par" autoCommitDefault:NULL].firstObject, @"téléphone");
+
+    // 2. Two-letter English words ("hi", "he", "be") must never be corrupted to "j’", "hé", "b":
+    for (NSString *eng2 in @[ @"hi", @"he", @"be", @"ok", @"in", @"is", @"to", @"do", @"go" ]) {
+        TestInputController *controller = [[TestInputController alloc] init];
+        FakeInsertClient *client = [[FakeInsertClient alloc] init];
+        TypeWordAndSpace(controller, client, eng2);
+        XCTAssertEqualObjects(client.documentBuffer, [eng2 stringByAppendingString:@" "], @"2-letter English '%@'", eng2);
+    }
+
+    // 3. Noun-subject "a" vs "à", embedded clitics ("tu peux maider"), and "ou" -> "où":
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"a" context:@"le chat" autoCommitDefault:NULL].firstObject, @"a");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"a" context:@"tout le monde" autoCommitDefault:NULL].firstObject, @"a");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"a" context:@"rien" autoCommitDefault:NULL].firstObject, @"à");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"maider" context:@"est-ce que tu peux" autoCommitDefault:NULL].firstObject, @"m’aider");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"ou" context:@"je ne sais pas" autoCommitDefault:NULL].firstObject, @"où");
+
+    // 4. Non-noun function words & accent-distinct homographs must not trigger false article fixes or "masc." tags:
+    XCTAssertNil([self.engine articleCorrectionForInput:@"plus" context:@"elle est la" precedingWord:@"la" resolvedTarget:@"plus"]);
+    XCTAssertNil([self.engine articleCorrectionForInput:@"moins" context:@"c'est la" precedingWord:@"la" resolvedTarget:@"moins"]);
+    XCTAssertNil([self.engine articleCorrectionForInput:@"mais" context:@"la" precedingWord:@"la" resolvedTarget:@"mais"]);
+    XCTAssertNil([self.engine genderLabelForNormalizedWord:@"bonjour"]);
+    XCTAssertNil([self.engine genderLabelForNormalizedWord:@"comment"]);
+    XCTAssertNil([self.engine genderLabelForNormalizedWord:@"est"]);
+
+    // 5. Direct digit "1" selects candidate #1 when panel is visible ("a" + "1" -> "à "), consecutive punct collapses space ("Quoi?!"),
+    //    and inline emails/slashes don't disable French conversion for the rest of the sentence:
+    {
+        TestInputController *controller = [[TestInputController alloc] init];
+        FakeInsertClient *client = [[FakeInsertClient alloc] init];
+        [controller onKeyEvent:KeyDownEvent(@"a", 0) client:client];
+        [controller onKeyEvent:KeyDownEvent(@"1", 18) client:client];
+        XCTAssertEqualObjects(client.documentBuffer, @"à ");
+
+        [controller resetContext];
+        client.documentBuffer = [NSMutableString string];
+        TypeWordAndSpace(controller, client, @"a@b");
+        TypeWordAndSpace(controller, client, @"tres");
+        TypeWordAndSpace(controller, client, @"bien");
+        XCTAssertEqualObjects(client.documentBuffer, @"a@b très bien ");
+
+        [controller resetContext];
+        client.documentBuffer = [NSMutableString string];
+        for (NSString *ch in @[ @"Q", @"u", @"o", @"i", @"?", @"!" ]) {
+            if (![controller onKeyEvent:KeyDownEvent(ch, 0) client:client]) {
+                [client insertText:ch replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+            }
+        }
+        XCTAssertEqualObjects(client.documentBuffer, @"Quoi\u202F?!");
+    }
+
+    // 6. Backspace undo decrements learned word_selections so accidental choices don't stick forever:
+    {
+        uint32_t rnd = arc4random();
+        NSMutableString *suffix = [NSMutableString string];
+        for (int i = 0; i < 6; i++) {
+            [suffix appendFormat:@"%c", (char)('a' + ((rnd >> (i * 4)) & 0x0F))];
+        }
+        NSString *raw = [@"xundolearn" stringByAppendingString:suffix];
+        NSString *target = [@"xundotarget" stringByAppendingString:suffix];
+        [self.engine recordWordSelection:target forInput:raw];
+        [self.engine recordWordSelection:target forInput:raw];
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:raw].firstObject, target);
+
+        TestInputController *controller = [[TestInputController alloc] init];
+        FakeInsertClient *client = [[FakeInsertClient alloc] init];
+        TypeWordAndSpace(controller, client, raw);
+        XCTAssertEqualObjects(client.documentBuffer, [target stringByAppendingString:@" "]);
+        XCTAssertTrue([controller onKeyEvent:KeyDownEvent(@"\x7f", 51) client:client]);
+        XCTAssertEqualObjects(client.documentBuffer, raw);
+        [self.engine removeSuppressionForInput:raw];
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:raw].firstObject, raw);
+    }
+
+    // 7. Code-scene single quote stays literal ASCII "'" instead of turning "'hello'" into "'hello’":
+    {
+        TestInputController *controller = [[TestInputController alloc] init];
+        FakeInsertClient *client = [[FakeInsertClient alloc] init];
+        self.engine.activeScene = PlumeInputSceneCode;
+        for (NSString *ch in @[ @"'", @"h", @"e", @"l", @"l", @"o", @"'" ]) {
+            if (![controller onKeyEvent:KeyDownEvent(ch, 0) client:client]) {
+                [client insertText:ch replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+            }
+        }
+        self.engine.activeScene = PlumeInputSceneGeneral;
+        XCTAssertEqualObjects(client.documentBuffer, @"'hello'");
+    }
+
+    // 8. Return right after auto-spaced punctuation trims trailing space; hidePalettes clears panels;
+    //    string-only IMKCommandMenuItemName still updates menu preferences:
+    {
+        TestInputController *controller = [[TestInputController alloc] init];
+        FakeInsertClient *client = [[FakeInsertClient alloc] init];
+        [controller activateServer:client];
+        for (NSString *ch in @[ @"b", @"o", @"n", @"j", @"o", @"u", @"r", @"!" ]) {
+            [controller onKeyEvent:KeyDownEvent(ch, 0) client:client];
+        }
+        XCTAssertEqualObjects(client.documentBuffer, @"bonjour\u202F! ");
+        XCTAssertFalse([controller onKeyEvent:KeyDownEvent(@"\r", 36) client:client]);
+        XCTAssertEqualObjects(client.documentBuffer, @"bonjour\u202F!");
+
+        [controller setOriginalBuffer:@"ecole"];
+        [controller candidates:client];
+        [[PlumeCandidatePanel sharedPanel] showCandidates:@[ @"école" ] selectedIndex:0 showDigits:NO autoCommitDefault:YES forClient:client];
+        XCTAssertTrue([PlumeCandidatePanel sharedPanel].isPanelVisible);
+        [controller hidePalettes];
+        XCTAssertFalse([PlumeCandidatePanel sharedPanel].isPanelVisible);
+
+        NSString *savedLayout = [preference stringForKey:@"keyboardLayout"];
+        @try {
+            [controller performSelector:@selector(selectKeyboardLayout:) withObject:@{ @"IMKCommandMenuItemName" : @"AZERTY (Français)" }];
+            XCTAssertEqualObjects([preference stringForKey:@"keyboardLayout"], @"french");
+        } @finally {
+            if (savedLayout) {
+                [preference setObject:savedLayout forKey:@"keyboardLayout"];
+            } else {
+                [preference removeObjectForKey:@"keyboardLayout"];
+            }
+        }
+    }
+}
+
 - (void)testPureFrenchMenuUsesNilTargetsAndControllerDispatchesXPCMenuActions {
     InputApplicationDelegate *delegate = [[InputApplicationDelegate alloc] init];
     NSMenu *menu = [delegate menu];
@@ -1947,6 +2129,283 @@ static void TypeWordAndSpace(TestInputController *controller, FakeInsertClient *
         } else {
             [preference removeObjectForKey:@"genderAgreement"];
         }
+    }
+}
+
+- (void)testComprehensiveBugFixesAuditPass {
+    // 1. Everyday French words accepted by macOS EN spellchecker restore accents, while English context preserves ASCII:
+    for (NSArray<NSString *> *pair in @[
+        @[ @"hotel", @"hôtel" ],
+        @[ @"cafe", @"café" ],
+        @[ @"telephone", @"téléphone" ],
+        @[ @"theatre", @"théâtre" ],
+        @[ @"reunion", @"réunion" ],
+        @[ @"decider", @"décider" ],
+        @[ @"repetition", @"répétition" ],
+        @[ @"diner", @"dîner" ],
+        @[ @"mere", @"mère" ],
+        @[ @"tot", @"tôt" ],
+        @[ @"debut", @"début" ],
+        @[ @"metier", @"métier" ],
+        @[ @"gout", @"goût" ],
+        @[ @"gateau", @"gâteau" ],
+        @[ @"chateau", @"château" ],
+        @[ @"entree", @"entrée" ],
+        @[ @"preparer", @"préparer" ],
+        @[ @"presenter", @"présenter" ],
+        @[ @"verifier", @"vérifier" ],
+    ]) {
+        BOOL ac = NO;
+        NSArray *cands = [self.engine getFrenchCandidates:pair[0] context:nil autoCommitDefault:&ac];
+        XCTAssertTrue(ac, @"%@ should auto-commit", pair[0]);
+        XCTAssertEqualObjects(cands.firstObject, pair[1], @"%@ should become %@", pair[0], pair[1]);
+    }
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"hotel" context:@"at the" autoCommitDefault:NULL].firstObject, @"hotel");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"email" context:@"un" autoCommitDefault:NULL].firstObject, @"email");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"an" context:@"Send me" autoCommitDefault:NULL].firstObject, @"an");
+
+    // 2. Valid French words & inflections must NOT be hijacked to a different homophone:
+    for (NSArray<NSString *> *caseRow in @[
+        @[ @"valais", @"", @"Valais" ],
+        @[ @"valais", @"en", @"Valais" ],
+        @[ @"Marie", @"", @"Marie" ],
+        @[ @"Marie", @"Bonjour", @"Marie" ],
+        @[ @"collegue", @"mon", @"collègue" ],
+        @[ @"gai", @"il est", @"gai" ],
+        @[ @"gaie", @"elle est", @"gaie" ],
+        @[ @"hait", @"il", @"hait" ],
+        @[ @"mord", @"il", @"mord" ],
+        @[ @"mit", @"il", @"mit" ],
+        @[ @"soirs", @"tous les", @"soirs" ],
+        @[ @"docteurs", @"les", @"docteurs" ],
+        @[ @"pendule", @"la", @"pendule" ],
+        @[ @"fer", @"", @"fer" ],
+        @[ @"maire", @"", @"maire" ],
+        @[ @"pur", @"", @"pur" ],
+        @[ @"Li", @"", @"Li" ],
+        @[ @"ci", @"", @"ci" ],
+        @[ @"Dan", @"", @"Dan" ],
+    ]) {
+        NSString *ctx = caseRow[1].length > 0 ? caseRow[1] : nil;
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:caseRow[0] context:ctx autoCommitDefault:NULL].firstObject,
+                              caseRow[2], @"input=%@ ctx=%@", caseRow[0], caseRow[1]);
+    }
+
+    // 3. Elision, conjugations, proper-noun n-grams, Swiss-Romand & shorthands:
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"j'achete" context:nil autoCommitDefault:NULL].firstObject, @"j’achète");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"l'achete" context:@"je" autoCommitDefault:NULL].firstObject, @"l’achète");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"jet" context:nil autoCommitDefault:NULL].firstObject, @"jet");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"plait" context:@"s'il vous" autoCommitDefault:NULL].firstObject, @"plaît");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"france" context:@"en" autoCommitDefault:NULL].firstObject, @"France");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"geneve" context:@"de" autoCommitDefault:NULL].firstObject, @"Genève");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"etats-unis" context:@"les" autoCommitDefault:NULL].firstObject, @"États-Unis");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"xxe" context:@"le" autoCommitDefault:NULL].firstObject, @"XXe");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"neuchatel" context:nil autoCommitDefault:NULL].firstObject, @"Neuchâtel");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"leman" context:@"lac" autoCommitDefault:NULL].firstObject, @"Léman");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"fribourg" context:@"à" autoCommitDefault:NULL].firstObject, @"Fribourg");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"epfl" context:nil autoCommitDefault:NULL].firstObject, @"EPFL");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"unil" context:nil autoCommitDefault:NULL].firstObject, @"UNIL");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"cff" context:nil autoCommitDefault:NULL].firstObject, @"CFF");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"octante" context:nil autoCommitDefault:NULL].firstObject, @"octante");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"mise-a-jour" context:@"une" autoCommitDefault:NULL].firstObject, @"mise-à-jour");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"Ms" context:nil autoCommitDefault:NULL].firstObject, @"Ms");
+    XCTAssertEqualObjects([self.engine getFrenchCandidates:@"ms" context:@"100" autoCommitDefault:NULL].firstObject, @"ms");
+    {
+        BOOL acDev = NO;
+        [self.engine getFrenchCandidates:@"dev" context:@"je" autoCommitDefault:&acDev];
+        XCTAssertFalse(acDev);
+    }
+
+    // 4. Domains/emails/"??"/100 ms & Option+@ chord + contraction article fix + predicative noun safety:
+    {
+        TestInputController *controller = [[TestInputController alloc] init];
+        FakeInsertClient *client = [[FakeInsertClient alloc] init];
+        [controller activateServer:client];
+
+        for (NSString *ch in @[ @"u", @"s", @"e", @"r" ]) {
+            [controller onKeyEvent:KeyDownEvent(ch, 0) client:client];
+        }
+        // Option+@ chord via handleEvent:client: must keep pre-AT "ecole" unaccented and stay technical through .fr
+        NSEvent *optAt = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                          location:NSZeroPoint
+                                     modifierFlags:NSEventModifierFlagOption
+                                         timestamp:0
+                                      windowNumber:0
+                                           context:nil
+                                        characters:@"@"
+                       charactersIgnoringModifiers:@"@"
+                                         isARepeat:NO
+                                           keyCode:19];
+        XCTAssertTrue([controller handleEvent:optAt client:client]);
+        TypeWordAndSpace(controller, client, @"ecole.fr");
+        XCTAssertEqualObjects(client.documentBuffer, @"user@ecole.fr ");
+
+        [controller resetContext];
+        client.documentBuffer = [NSMutableString string];
+        for (NSString *ch in @[ @"?", @"?" ]) {
+            if (![controller onKeyEvent:KeyDownEvent(ch, 0) client:client]) {
+                [client insertText:ch replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+            }
+        }
+        if (![controller onKeyEvent:KeyDownEvent(@" ", 49) client:client]) {
+            [client insertText:@" " replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+        }
+        XCTAssertEqualObjects(client.documentBuffer, @"?? ");
+
+        [controller resetContext];
+        client.documentBuffer = [NSMutableString string];
+        TypeWordAndSpace(controller, client, @"de");
+        TypeWordAndSpace(controller, client, @"la");
+        TypeWordAndSpace(controller, client, @"probleme");
+        XCTAssertEqualObjects(client.documentBuffer, @"du problème ");
+
+        [controller resetContext];
+        client.documentBuffer = [NSMutableString string];
+        [preference setObject:@"feminine" forKey:@"genderAgreement"];
+        TypeWordAndSpace(controller, client, @"je");
+        TypeWordAndSpace(controller, client, @"suis");
+        TypeWordAndSpace(controller, client, @"medecin");
+        [preference setObject:@"unspecified" forKey:@"genderAgreement"];
+        XCTAssertEqualObjects(client.documentBuffer, @"je suis médecin ");
+    }
+
+    // 5. No polluted gender labels & fixed grammar suggestions:
+    XCTAssertNil([self.engine genderLabelForNormalizedWord:@"grand"]);
+    XCTAssertNil([self.engine genderLabelForNormalizedWord:@"fatigue" surfaceWord:@"fatigué"]);
+    XCTAssertNil([self.engine genderLabelForNormalizedWord:@"ensemble"]);
+    XCTAssertNil([self.engine genderLabelForNormalizedWord:@"collegue" surfaceWord:@"collègue"]);
+
+    XCTAssertNil([self.engine articleCorrectionForInput:@"force" context:@"ca le" precedingWord:@"le" resolvedTarget:@"force"]);
+    XCTAssertNil([self.engine articleCorrectionForInput:@"savoir" context:@"je veux la" precedingWord:@"la" resolvedTarget:@"savoir"]);
+
+    NSDictionary *gALe = [self.engine grammarSuggestionForSentenceTokens:@[ @"il", @"a", @"le" ]];
+    XCTAssertNil(gALe);
+    NSDictionary *gTrain = [self.engine grammarSuggestionForSentenceTokens:@[ @"en", @"train", @"de", @"le" ]];
+    XCTAssertNil(gTrain);
+    NSDictionary *siIl = [self.engine grammarSuggestionForSentenceTokens:@[ @"Si", @"il" ]];
+    XCTAssertEqualObjects(siIl[@"suggestion"], @"S’il");
+    NSDictionary *ilNousA = [self.engine grammarSuggestionForSentenceTokens:@[ @"il", @"nous", @"a" ]];
+    XCTAssertNil(ilNousA);
+    NSDictionary *elleAlle = [self.engine grammarSuggestionForSentenceTokens:@[ @"elle", @"est", @"alle" ]];
+    XCTAssertEqualObjects(elleAlle[@"suggestion"], @"allée");
+    NSDictionary *pourAide = [self.engine grammarSuggestionForSentenceTokens:@[ @"pour", @"aide" ]];
+    XCTAssertNil(pourAide);
+    NSDictionary *marieLes = [self.engine grammarSuggestionForSentenceTokens:@[ @"Marie", @"les", @"porte" ]];
+    XCTAssertNil(marieLes);
+    NSDictionary *desBleu = [self.engine grammarSuggestionForSentenceTokens:@[ @"des", @"bleu" ]];
+    XCTAssertEqualObjects(desBleu[@"suggestion"], @"bleus");
+    NSDictionary *desPneu = [self.engine grammarSuggestionForSentenceTokens:@[ @"des", @"pneu" ]];
+    XCTAssertEqualObjects(desPneu[@"suggestion"], @"pneus");
+
+    // 7. Mandatory first-run setup gate blocks conversion until hasCompletedInitialSetup is YES:
+    {
+        [preference setBool:NO forKey:@"hasCompletedInitialSetup"];
+        TestInputController *gated = [[TestInputController alloc] init];
+        FakeInsertClient *gatedClient = [[FakeInsertClient alloc] init];
+        [gated activateServer:gatedClient];
+        XCTAssertFalse([gated handleEvent:KeyDownEvent(@"e", 14) client:gatedClient]);
+        XCTAssertFalse([gated onKeyEvent:KeyDownEvent(@"e", 14) client:gatedClient]);
+        XCTAssertEqualObjects(gatedClient.documentBuffer, @"");
+
+        [preference setBool:YES forKey:@"hasCompletedInitialSetup"];
+        TypeWordAndSpace(gated, gatedClient, @"ecole");
+        XCTAssertEqualObjects(gatedClient.documentBuffer, @"école ");
+    }
+
+    // 8. Subject-matched verb filtering removes wrong-person conjugations from candidate list:
+    {
+        NSArray *jeVeu = [self.engine getFrenchCandidates:@"veu" context:@"je" autoCommitDefault:NULL];
+        XCTAssertEqualObjects(jeVeu.firstObject, @"veux");
+        XCTAssertTrue([jeVeu containsObject:@"veuille"]);
+        XCTAssertFalse([jeVeu containsObject:@"veut"]);
+        XCTAssertFalse([jeVeu containsObject:@"veulent"]);
+        XCTAssertFalse([jeVeu containsObject:@"veuilles"]);
+        XCTAssertFalse([jeVeu containsObject:@"veuillent"]);
+        XCTAssertFalse([jeVeu containsObject:@"veuillez"]);
+
+        NSArray *ilVeu = [self.engine getFrenchCandidates:@"veu" context:@"il" autoCommitDefault:NULL];
+        XCTAssertEqualObjects(ilVeu.firstObject, @"veut");
+        XCTAssertFalse([ilVeu containsObject:@"veux"]);
+        XCTAssertFalse([ilVeu containsObject:@"veulent"]);
+        XCTAssertFalse([ilVeu containsObject:@"veuillez"]);
+
+        NSArray *vousVeu = [self.engine getFrenchCandidates:@"veu" context:@"vous" autoCommitDefault:NULL];
+        XCTAssertTrue([vousVeu containsObject:@"veuillez"]);
+        XCTAssertFalse([vousVeu containsObject:@"veux"]);
+        XCTAssertFalse([vousVeu containsObject:@"veut"]);
+
+        NSArray *nousVoul = [self.engine getFrenchCandidates:@"voul" context:@"nous" autoCommitDefault:NULL];
+        XCTAssertTrue([nousVoul containsObject:@"voulons"]);
+        XCTAssertFalse([nousVoul containsObject:@"voulait"]);
+        XCTAssertFalse([nousVoul containsObject:@"voulez"]);
+        XCTAssertFalse([nousVoul containsObject:@"voulaient"]);
+
+        // Universal subject-verb agreement across core, regular, -ger/-cer, prefixed, 2-letter, nominal & wrong-person verbs:
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"all" context:@"il" autoCommitDefault:NULL].firstObject, @"va");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"parl" context:@"je" autoCommitDefault:NULL].firstObject, @"parle");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"fai" context:@"vous" autoCommitDefault:NULL].firstObject, @"faites");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"pou" context:@"je" autoCommitDefault:NULL].firstObject, @"peux");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"dev" context:@"je" autoCommitDefault:NULL].firstObject, @"dois");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"dev" context:@"ils" autoCommitDefault:NULL].firstObject, @"doivent");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"sav" context:@"je" autoCommitDefault:NULL].firstObject, @"sais");
+        XCTAssertFalse([[self.engine getFrenchCandidates:@"sav" context:@"je" autoCommitDefault:NULL] containsObject:@"savez-vous"]);
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"fin" context:@"nous" autoCommitDefault:NULL].firstObject, @"finissons");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"met" context:@"il" autoCommitDefault:NULL].firstObject, @"met");
+        XCTAssertFalse([[[self.engine getFrenchCandidates:@"met" context:@"il" autoCommitDefault:NULL] subarrayWithRange:NSMakeRange(0, 6)] containsObject:@"mets"]);
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"echang" context:@"nous" autoCommitDefault:NULL].firstObject, @"échangeons");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"denonc" context:@"nous" autoCommitDefault:NULL].firstObject, @"dénonçons");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"reprend" context:@"elle" autoCommitDefault:NULL].firstObject, @"reprend");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"va" context:@"je" autoCommitDefault:NULL].firstObject, @"vais");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"va" context:@"tu" autoCommitDefault:NULL].firstObject, @"vas");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"parl" context:@"Marie" autoCommitDefault:NULL].firstObject, @"parle");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"mang" context:@"les enfants" autoCommitDefault:NULL].firstObject, @"mangent");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"voul" context:@"mon ami" autoCommitDefault:NULL].firstObject, @"veut");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"parles" context:@"je" autoCommitDefault:NULL].firstObject, @"parle");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"veut" context:@"je" autoCommitDefault:NULL].firstObject, @"veux");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"veux" context:@"il" autoCommitDefault:NULL].firstObject, @"veut");
+        // Object clitics ("je vous ...", "il nous ...", "s'il vous ...") must conjugate for the TRUE subject:
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"parl" context:@"je vous" autoCommitDefault:NULL].firstObject, @"parle");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"donn" context:@"il nous" autoCommitDefault:NULL].firstObject, @"donne");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"aid" context:@"tu nous" autoCommitDefault:NULL].firstObject, @"aides");
+        XCTAssertEqualObjects([self.engine getFrenchCandidates:@"plait" context:@"s'il vous" autoCommitDefault:NULL].firstObject, @"plaît");
+    }
+
+    // 6. IMK UX safety: Shift+Tab does not accept grammar pill, out-of-order deactivate/activate hides panels,
+    //    and ArrowDown while 1-item panel is hidden commits & clears markedText safely:
+    {
+        TestInputController *ctrlA = [[TestInputController alloc] init];
+        TestInputController *ctrlB = [[TestInputController alloc] init];
+        FakeInsertClient *clientA = [[FakeInsertClient alloc] init];
+        FakeInsertClient *clientB = [[FakeInsertClient alloc] init];
+        [ctrlA activateServer:clientA];
+        TypeWordAndSpace(ctrlA, clientA, @"il");
+        TypeWordAndSpace(ctrlA, clientA, @"ont");
+        XCTAssertNotNil([ctrlA pendingGrammarSuggestion]);
+
+        NSEvent *shiftTab = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                             location:NSZeroPoint
+                                        modifierFlags:NSEventModifierFlagShift
+                                            timestamp:0
+                                         windowNumber:0
+                                              context:nil
+                                           characters:@"\x19"
+                          charactersIgnoringModifiers:@"\t"
+                                            isARepeat:NO
+                                              keyCode:48];
+        XCTAssertFalse([ctrlA handleEvent:shiftTab client:clientA]);
+        XCTAssertNil([ctrlA pendingGrammarSuggestion]);
+
+        [ctrlB activateServer:clientB];
+        [ctrlA deactivateServer:clientA];
+
+        TypeWordAndSpace(ctrlB, clientB, @"aujourdhui");
+        clientB.documentBuffer = [NSMutableString string];
+        [ctrlB resetContext];
+        for (NSString *ch in @[ @"a", @"u", @"j", @"o", @"u", @"r", @"d", @"h", @"u", @"i" ]) {
+            [ctrlB onKeyEvent:KeyDownEvent(ch, 0) client:clientB];
+        }
+        [ctrlB onKeyEvent:KeyDownEvent(@" ", 49) client:clientB];
+        XCTAssertEqualObjects(clientB.documentBuffer, @"aujourd’hui ");
     }
 }
 

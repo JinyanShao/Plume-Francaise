@@ -6,6 +6,7 @@
 
 @property(nonatomic, readonly) BOOL isPanelVisible;
 @property(nonatomic, copy) void (^onSelectCandidate)(NSString *candidate);
+@property(nonatomic, copy) void (^onPageDelta)(NSInteger delta);
 
 - (void)showCandidates:(NSArray<NSString *> *)candidates
          selectedIndex:(NSInteger)selectedIndex

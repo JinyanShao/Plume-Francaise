@@ -50,11 +50,67 @@ static BOOL HasValidCaretRect(NSRect r) {
     if (r.size.height <= 0 || r.size.height >= 400) {
         return NO;
     }
-    if (r.origin.x == 0 && r.origin.y == 0 && r.size.width == 0) {
+    if (r.origin.x == 0 && r.origin.y == 0) {
         return NO;
     }
     return !NSEqualRects(r, NSZeroRect);
 }
+
+static NSRect sLastValidCaretRect = NSZeroRect;
+static __weak id sLastCaretClient = nil;
+static NSUInteger sLastSelectedLocation = NSNotFound;
+static CFAbsoluteTime sLastCaretTimestamp = 0;
+
+static NSWindowLevel WindowLevelForClient(id client) {
+    NSInteger level = NSPopUpMenuWindowLevel;
+    if (client && [client respondsToSelector:@selector(windowLevel)]) {
+        @try {
+            CGWindowLevel clientLevel = [(id<IMKTextInput>)client windowLevel];
+            if ((NSInteger)clientLevel + 1 > level) {
+                level = (NSInteger)clientLevel + 1;
+            }
+        } @catch (NSException *ignored) {
+        }
+    }
+    return level;
+}
+
+@interface PlumeRoundedFillView : NSView
+@property(nonatomic, strong) NSColor *fillColor;
+@property(nonatomic, assign) CGFloat cornerRadius;
+@end
+
+@implementation PlumeRoundedFillView
+- (void)drawRect:(NSRect)dirtyRect {
+    [super drawRect:dirtyRect];
+    if (self.fillColor) {
+        [self.fillColor setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:self.cornerRadius yRadius:self.cornerRadius] fill];
+    }
+}
+@end
+
+@interface PlumeScrollableEffectView : NSVisualEffectView
+@property(nonatomic, copy) void (^onScrollPageDelta)(NSInteger delta);
+@property(nonatomic, assign) NSTimeInterval lastScrollTime;
+@end
+
+@implementation PlumeScrollableEffectView
+- (void)scrollWheel:(NSEvent *)event {
+    if (!self.onScrollPageDelta) {
+        [super scrollWheel:event];
+        return;
+    }
+    CGFloat dy = event.scrollingDeltaY;
+    if (fabs(dy) < 2.0)
+        return;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - self.lastScrollTime < 0.18)
+        return;
+    self.lastScrollTime = now;
+    self.onScrollPageDelta(dy < 0 ? 1 : -1);
+}
+@end
 
 static NSScreen *ScreenForRect(NSRect rect) {
     for (NSScreen *s in NSScreen.screens) {
@@ -65,31 +121,84 @@ static NSScreen *ScreenForRect(NSRect rect) {
     return [NSScreen mainScreen] ?: NSScreen.screens.firstObject;
 }
 
-static NSRect CaretRectForClient(id client) {
+static NSRect CaretRectForClient(id client, BOOL hasMarkedTextHint) {
     NSRect caretRect = NSZeroRect;
-    if (client && [client respondsToSelector:@selector(attributesForCharacterIndex:lineHeightRectangle:)]) {
-        @try {
-            [client attributesForCharacterIndex:0 lineHeightRectangle:&caretRect];
-        } @catch (NSException *ignored) {
-            caretRect = NSZeroRect;
+    NSRange markedRange = NSMakeRange(NSNotFound, 0);
+    NSRange selectedRange = NSMakeRange(NSNotFound, 0);
+
+    if (hasMarkedTextHint) {
+        if (client && [client respondsToSelector:@selector(attributesForCharacterIndex:lineHeightRectangle:)]) {
+            @try {
+                [client attributesForCharacterIndex:0 lineHeightRectangle:&caretRect];
+            } @catch (NSException *ignored) {
+                caretRect = NSZeroRect;
+            }
+        }
+        if (!HasValidCaretRect(caretRect)) {
+            if (client && [client respondsToSelector:@selector(markedRange)]) {
+                @try {
+                    markedRange = [client markedRange];
+                } @catch (NSException *ignored) {
+                    markedRange = NSMakeRange(NSNotFound, 0);
+                }
+            }
+            if (client && [client respondsToSelector:@selector(firstRectForCharacterRange:actualRange:)]) {
+                NSUInteger queryIdx = (markedRange.location != NSNotFound) ? markedRange.location : 0;
+                @try {
+                    caretRect = [client firstRectForCharacterRange:NSMakeRange(queryIdx, 0) actualRange:NULL];
+                } @catch (NSException *ignored) {
+                    caretRect = NSZeroRect;
+                }
+            }
+        }
+    } else {
+        if (client && [client respondsToSelector:@selector(selectedRange)]) {
+            @try {
+                selectedRange = [client selectedRange];
+            } @catch (NSException *ignored) {
+                selectedRange = NSMakeRange(NSNotFound, 0);
+            }
+        }
+        // When showing post-commit UI (grammar pill), markedText is empty: query selectedRange.location
+        // first, then fall back to index 0 for attributesForCharacterIndex: per IMKInputSession.h.
+        if (selectedRange.location != NSNotFound && client && [client respondsToSelector:@selector(firstRectForCharacterRange:actualRange:)]) {
+            @try {
+                caretRect = [client firstRectForCharacterRange:NSMakeRange(selectedRange.location, 0) actualRange:NULL];
+            } @catch (NSException *ignored) {
+                caretRect = NSZeroRect;
+            }
+        }
+        if (!HasValidCaretRect(caretRect) &&
+            client && [client respondsToSelector:@selector(attributesForCharacterIndex:lineHeightRectangle:)]) {
+            @try {
+                [client attributesForCharacterIndex:0 lineHeightRectangle:&caretRect];
+            } @catch (NSException *ignored) {
+                caretRect = NSZeroRect;
+            }
+        }
+        if (!HasValidCaretRect(caretRect) &&
+            sLastCaretClient == client &&
+            sLastSelectedLocation == selectedRange.location &&
+            (CFAbsoluteTimeGetCurrent() - sLastCaretTimestamp) < 2.0 &&
+            HasValidCaretRect(sLastValidCaretRect)) {
+            caretRect = sLastValidCaretRect;
         }
     }
-    if (!HasValidCaretRect(caretRect) && client && [client respondsToSelector:@selector(firstRectForCharacterRange:actualRange:)]) {
-        @try {
-            caretRect = [client firstRectForCharacterRange:NSMakeRange(0, 0) actualRange:NULL];
-        } @catch (NSException *ignored) {
-            caretRect = NSZeroRect;
-        }
+
+    if (HasValidCaretRect(caretRect)) {
+        sLastValidCaretRect = caretRect;
+        sLastCaretClient = client;
+        sLastSelectedLocation = selectedRange.location;
+        sLastCaretTimestamp = CFAbsoluteTimeGetCurrent();
+        return caretRect;
     }
-    if (!HasValidCaretRect(caretRect)) {
-        NSPoint mouse = [NSEvent mouseLocation];
-        NSScreen *screen = ScreenForRect(NSMakeRect(mouse.x, mouse.y, 1, 1));
-        NSRect vis = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1280, 800);
-        CGFloat x = MIN(MAX(mouse.x, NSMinX(vis) + 20), NSMaxX(vis) - 200);
-        CGFloat y = MIN(MAX(mouse.y, NSMinY(vis) + 60), NSMaxY(vis) - 40);
-        caretRect = NSMakeRect(x, y, 2, 18);
-    }
-    return caretRect;
+
+    NSPoint mouse = [NSEvent mouseLocation];
+    NSScreen *screen = ScreenForRect(NSMakeRect(mouse.x, mouse.y, 1, 1));
+    NSRect vis = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1280, 800);
+    CGFloat x = MIN(MAX(mouse.x, NSMinX(vis) + 20), NSMaxX(vis) - 200);
+    CGFloat y = MIN(MAX(mouse.y, NSMinY(vis) + 60), NSMaxY(vis) - 40);
+    return NSMakeRect(x, y, 2, 18);
 }
 
 static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
@@ -126,6 +235,14 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
 
 @implementation PlumeCandidateRowView
 
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    return YES;
+}
+
+- (BOOL)shouldDelayWindowOrderingForEvent:(NSEvent *)event {
+    return NO;
+}
+
 - (NSView *)hitTest:(NSPoint)point {
     NSPoint local = [self convertPoint:point fromView:self.superview];
     return NSPointInRect(local, self.bounds) ? self : nil;
@@ -137,7 +254,7 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
         [self removeTrackingArea:area];
     }
     NSTrackingArea *ta = [[NSTrackingArea alloc] initWithRect:self.bounds
-                                                     options:(NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways)
+                                                     options:(NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingAssumeInside)
                                                        owner:self
                                                     userInfo:nil];
     [self addTrackingArea:ta];
@@ -153,8 +270,18 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
     [self setNeedsDisplay:YES];
 }
 
+- (void)mouseDown:(NSEvent *)event {
+    self.hovered = YES;
+    [self setNeedsDisplay:YES];
+}
+
 - (void)mouseUp:(NSEvent *)event {
-    if (self.onClick && self.rawCandidate.length > 0) {
+    BOOL inside = YES;
+    if (event) {
+        NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+        inside = NSPointInRect(pt, self.bounds);
+    }
+    if (inside && self.onClick && self.rawCandidate.length > 0) {
         self.onClick(self.rawCandidate);
     }
 }
@@ -176,7 +303,7 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
 
 @implementation PlumeCandidatePanel {
     NSPanel *_panel;
-    NSVisualEffectView *_bgView;
+    PlumeScrollableEffectView *_bgView;
     BOOL _panelVisible;
 }
 
@@ -189,6 +316,18 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
     return panel;
 }
 
+- (void)pagePrevClicked:(id)sender {
+    if (self.onPageDelta) {
+        self.onPageDelta(-1);
+    }
+}
+
+- (void)pageNextClicked:(id)sender {
+    if (self.onPageDelta) {
+        self.onPageDelta(1);
+    }
+}
+
 - (void)ensurePanelCreated {
     if (_panel || IsRunningHeadlessTest())
         return;
@@ -197,13 +336,20 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
                                           backing:NSBackingStoreBuffered
                                             defer:NO];
     _panel.level = NSPopUpMenuWindowLevel;
+    _panel.worksWhenModal = YES;
     _panel.opaque = NO;
     _panel.backgroundColor = [NSColor clearColor];
     _panel.hasShadow = YES;
     _panel.hidesOnDeactivate = NO;
     _panel.collectionBehavior = PlumePanelCollectionBehavior();
 
-    _bgView = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 220, 40)];
+    _bgView = [[PlumeScrollableEffectView alloc] initWithFrame:NSMakeRect(0, 0, 220, 40)];
+    __weak __typeof__(self) weakSelf = self;
+    _bgView.onScrollPageDelta = ^(NSInteger delta) {
+        if (weakSelf.onPageDelta) {
+            weakSelf.onPageDelta(delta);
+        }
+    };
     ConfigureGlassView(_bgView, 10.0);
     _panel.contentView = _bgView;
 }
@@ -295,17 +441,18 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
 
         CGFloat cursorX = 10.0;
         if (showDigits) {
+            PlumeRoundedFillView *badgeBg = [[PlumeRoundedFillView alloc] initWithFrame:NSMakeRect(cursorX, 5.0, 16.0, 16.0)];
+            badgeBg.cornerRadius = 4.0;
+            badgeBg.fillColor = isSelected
+                ? [[NSColor whiteColor] colorWithAlphaComponent:0.22]
+                : [[NSColor labelColor] colorWithAlphaComponent:0.07];
             NSTextField *badge = [NSTextField labelWithString:[NSString stringWithFormat:@"%ld", (long)(i + 1)]];
             badge.font = badgeFont;
             badge.alignment = NSTextAlignmentCenter;
             badge.textColor = isSelected ? [NSColor whiteColor] : [NSColor secondaryLabelColor];
-            badge.wantsLayer = YES;
-            badge.layer.cornerRadius = 4.0;
-            badge.layer.backgroundColor = (isSelected
-                                               ? [[NSColor whiteColor] colorWithAlphaComponent:0.22]
-                                               : [[NSColor labelColor] colorWithAlphaComponent:0.07]).CGColor;
-            badge.frame = NSMakeRect(cursorX, 5.0, 16.0, 16.0);
-            [rowView addSubview:badge];
+            badge.frame = NSMakeRect(0, 0, 16.0, 16.0);
+            [badgeBg addSubview:badge];
+            [rowView addSubview:badgeBg];
             cursorX += badgeWidth;
         }
 
@@ -314,13 +461,18 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
         CGFloat noteWidth = 0.0;
         if (note.length > 0) {
             CGFloat measuredNote = MeasureLabelWidth(note, noteFont);
-            CGFloat avail = MAX(100.0, panelWidth - cursorX - 10.0 - 12.0);
+            CGFloat gap = 8.0;
+            CGFloat avail = MAX(80.0, panelWidth - cursorX - 10.0 - gap);
             if (measuredWord + measuredNote <= avail) {
                 wordWidth = measuredWord;
                 noteWidth = measuredNote;
             } else {
-                wordWidth = MIN(measuredWord, MAX(96.0, floor(avail * 0.52)));
-                noteWidth = MAX(60.0, avail - wordWidth);
+                CGFloat maxWordW = MAX(40.0, floor(avail * 0.56));
+                wordWidth = MIN(measuredWord, maxWordW);
+                noteWidth = MAX(32.0, avail - wordWidth);
+                if (wordWidth + noteWidth > avail) {
+                    wordWidth = MAX(40.0, avail - noteWidth);
+                }
             }
 
             NSTextField *noteLabel = [NSTextField labelWithString:note];
@@ -347,15 +499,31 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
     if (hasPagination) {
         NSInteger totalPages = ((NSInteger)candidates.count + pageSize - 1) / pageSize;
         NSInteger currentPage = (clampedSelected / pageSize) + 1;
+
+        NSButton *prevBtn = [NSButton buttonWithTitle:@"◀" target:self action:@selector(pagePrevClicked:)];
+        prevBtn.bordered = NO;
+        prevBtn.font = [NSFont systemFontOfSize:10.0 weight:NSFontWeightMedium];
+        prevBtn.frame = NSMakeRect(8.0, 2.0, 18.0, 16.0);
+        prevBtn.enabled = (currentPage > 1);
+        [_bgView addSubview:prevBtn];
+
+        NSButton *nextBtn = [NSButton buttonWithTitle:@"▶" target:self action:@selector(pageNextClicked:)];
+        nextBtn.bordered = NO;
+        nextBtn.font = [NSFont systemFontOfSize:10.0 weight:NSFontWeightMedium];
+        nextBtn.frame = NSMakeRect(panelWidth - 26.0, 2.0, 18.0, 16.0);
+        nextBtn.enabled = (currentPage < totalPages);
+        [_bgView addSubview:nextBtn];
+
         NSTextField *pageLabel = [NSTextField labelWithString:[NSString stringWithFormat:@"%ld/%ld  ·  ↑↓", (long)currentPage, (long)totalPages]];
         pageLabel.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium];
         pageLabel.textColor = [NSColor secondaryLabelColor];
-        pageLabel.alignment = NSTextAlignmentRight;
-        pageLabel.frame = NSMakeRect(10.0, 3.0, panelWidth - 20.0, 14.0);
+        pageLabel.alignment = NSTextAlignmentCenter;
+        pageLabel.frame = NSMakeRect(26.0, 3.0, panelWidth - 52.0, 14.0);
         [_bgView addSubview:pageLabel];
     }
 
-    NSRect caretRect = CaretRectForClient(client);
+    _panel.level = WindowLevelForClient(client);
+    NSRect caretRect = CaretRectForClient(client, YES);
     NSPoint origin = PositionWindowNearCaret(caretRect, NSMakeSize(panelWidth, panelHeight));
     EnsureAgentUnhiddenWithoutActivation();
     [_panel setFrame:NSMakeRect(origin.x, origin.y, panelWidth, panelHeight) display:YES];
@@ -373,13 +541,29 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
 
 @implementation PlumeGrammarPillView
 
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    return YES;
+}
+
+- (BOOL)shouldDelayWindowOrderingForEvent:(NSEvent *)event {
+    return NO;
+}
+
 - (NSView *)hitTest:(NSPoint)point {
     NSPoint local = [self convertPoint:point fromView:self.superview];
     return NSPointInRect(local, self.bounds) ? self : nil;
 }
 
+- (void)mouseDown:(NSEvent *)event {
+}
+
 - (void)mouseUp:(NSEvent *)event {
-    if (self.onAccept) {
+    BOOL inside = YES;
+    if (event) {
+        NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+        inside = NSPointInRect(pt, self.bounds);
+    }
+    if (inside && self.onAccept) {
         self.onAccept();
     }
 }
@@ -409,6 +593,7 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
                                           backing:NSBackingStoreBuffered
                                             defer:NO];
     _panel.level = NSPopUpMenuWindowLevel;
+    _panel.worksWhenModal = YES;
     _panel.opaque = NO;
     _panel.backgroundColor = [NSColor clearColor];
     _panel.hasShadow = YES;
@@ -477,15 +662,16 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
         }
     };
 
+    PlumeRoundedFillView *tabBg = [[PlumeRoundedFillView alloc] initWithFrame:NSMakeRect(8.0, 5.0, tabW, 18.0)];
+    tabBg.cornerRadius = 6.0;
+    tabBg.fillColor = [[NSColor controlAccentColor] colorWithAlphaComponent:0.14];
     NSTextField *tabBadge = [NSTextField labelWithString:@"Tab ⇥"];
     tabBadge.font = tabFont;
     tabBadge.alignment = NSTextAlignmentCenter;
     tabBadge.textColor = [NSColor controlAccentColor];
-    tabBadge.wantsLayer = YES;
-    tabBadge.layer.cornerRadius = 6.0;
-    tabBadge.layer.backgroundColor = [[NSColor controlAccentColor] colorWithAlphaComponent:0.14].CGColor;
-    tabBadge.frame = NSMakeRect(8.0, 5.0, tabW, 18.0);
-    [clickArea addSubview:tabBadge];
+    tabBadge.frame = NSMakeRect(0, 0, tabW, 18.0);
+    [tabBg addSubview:tabBadge];
+    [clickArea addSubview:tabBg];
 
     CGFloat x = 8.0 + tabW + 8.0;
     CGFloat maxSuggW = MIN(suggW, MAX(24.0, totalW - x - 26.0));
@@ -514,7 +700,8 @@ static NSPoint PositionWindowNearCaret(NSRect caretRect, NSSize windowSize) {
     closeBtn.frame = NSMakeRect(totalW - 22.0, 4.0, 18.0, 20.0);
     [_bgView addSubview:closeBtn];
 
-    NSRect caretRect = CaretRectForClient(client);
+    _panel.level = WindowLevelForClient(client);
+    NSRect caretRect = CaretRectForClient(client, NO);
     NSPoint origin = PositionWindowNearCaret(caretRect, NSMakeSize(totalW, pillH));
     EnsureAgentUnhiddenWithoutActivation();
     [_panel setFrame:NSMakeRect(origin.x, origin.y, totalW, pillH) display:YES];

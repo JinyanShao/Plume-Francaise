@@ -23,19 +23,30 @@ static NSArray<NSArray<NSString *> *> *PlumeKeyboardLayoutEntries(void) {
     ];
 }
 
-static NSMenuItem *ExtractMenuItemFromSender(id sender) {
+static NSString *ExtractMenuTitleFromSender(id sender) {
     if ([sender isKindOfClass:[NSMenuItem class]]) {
-        return (NSMenuItem *)sender;
+        return [(NSMenuItem *)sender title];
+    }
+    if ([sender isKindOfClass:[NSString class]]) {
+        return (NSString *)sender;
     }
     if ([sender isKindOfClass:[NSDictionary class]]) {
         NSDictionary *dict = (NSDictionary *)sender;
         id item = dict[@"IMKCommandMenuItem"] ?: dict[@"IMKCommandMenuItemName"];
         if ([item isKindOfClass:[NSMenuItem class]]) {
-            return (NSMenuItem *)item;
+            return [(NSMenuItem *)item title];
+        }
+        if ([item isKindOfClass:[NSString class]]) {
+            return (NSString *)item;
         }
         for (id val in dict.allValues) {
             if ([val isKindOfClass:[NSMenuItem class]]) {
-                return (NSMenuItem *)val;
+                return [(NSMenuItem *)val title];
+            }
+        }
+        for (id val in dict.allValues) {
+            if ([val isKindOfClass:[NSString class]] && [val length] > 0) {
+                return (NSString *)val;
             }
         }
     }
@@ -98,6 +109,7 @@ static NSMenuItem *ExtractMenuItemFromSender(id sender) {
     NSMenuItem *aboutMenuItem = [_menu itemWithTitle:@"À propos"];
 
     if (preferenceMenuItem) {
+        preferenceMenuItem.target = nil;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wundeclared-selector"
         preferenceMenuItem.action = @selector(showIMEPreferences:);
@@ -105,6 +117,7 @@ static NSMenuItem *ExtractMenuItemFromSender(id sender) {
     }
 
     if (aboutMenuItem) {
+        aboutMenuItem.target = nil;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wundeclared-selector"
         aboutMenuItem.action = @selector(clickAbout:);
@@ -215,8 +228,16 @@ static NSMenuItem *ExtractMenuItemFromSender(id sender) {
 }
 
 - (void)toggleAssistivePaused:(id)sender {
-    [preference setBool:![preference boolForKey:kAssistivePausedKey] forKey:kAssistivePausedKey];
+    BOOL nextPaused = ![preference boolForKey:kAssistivePausedKey];
+    [preference setBool:nextPaused forKey:kAssistivePausedKey];
     [self syncMenuItemStates];
+    if (nextPaused) {
+        InputController *active = [InputController activeController];
+        if (active) {
+            [active commitComposition:nil];
+            [active hidePalettes];
+        }
+    }
 }
 
 - (void)showTipsCard:(id)sender {
@@ -224,15 +245,15 @@ static NSMenuItem *ExtractMenuItemFromSender(id sender) {
 }
 
 - (void)selectGenderAgreement:(id)sender {
-    NSMenuItem *item = ExtractMenuItemFromSender(sender);
-    if (!item)
+    NSString *title = ExtractMenuTitleFromSender(sender);
+    if (title.length == 0)
         return;
     NSDictionary *genderByTitle = @{
         @"Non précisé" : @"unspecified",
         @"Masculin" : @"masculine",
         @"Féminin" : @"feminine",
     };
-    NSString *gender = genderByTitle[item.title];
+    NSString *gender = genderByTitle[title];
     if (gender) {
         [preference setObject:gender forKey:kGenderAgreementKey];
         [self syncMenuItemStates];
@@ -240,13 +261,16 @@ static NSMenuItem *ExtractMenuItemFromSender(id sender) {
 }
 
 - (void)selectKeyboardLayout:(id)sender {
-    NSMenuItem *item = ExtractMenuItemFromSender(sender);
-    if (!item)
-        return;
+    NSMenuItem *item = [sender isKindOfClass:[NSMenuItem class]]
+        ? (NSMenuItem *)sender
+        : ([sender isKindOfClass:[NSDictionary class]] && [((NSDictionary *)sender)[@"IMKCommandMenuItem"] isKindOfClass:[NSMenuItem class]]
+               ? (NSMenuItem *)((NSDictionary *)sender)[@"IMKCommandMenuItem"]
+               : nil);
     NSString *code = [item.representedObject isKindOfClass:[NSString class]] ? item.representedObject : nil;
-    if (code.length == 0 && item.title.length > 0) {
+    NSString *title = ExtractMenuTitleFromSender(sender);
+    if (code.length == 0 && title.length > 0) {
         for (NSArray<NSString *> *entry in PlumeKeyboardLayoutEntries()) {
-            if ([entry[1] isEqualToString:item.title]) {
+            if ([entry[1] isEqualToString:title]) {
                 code = entry[0];
                 break;
             }

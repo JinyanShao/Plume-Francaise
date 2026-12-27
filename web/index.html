@@ -21,15 +21,56 @@
       </div>
     </header>
 
+    <section id="setupBanner" class="setup-banner" aria-labelledby="setup-title" hidden>
+      <div>
+        <h2 id="setup-title" data-i18n="setupTitle">Configuration initiale requise</h2>
+        <p data-i18n="setupIntro">Plume Française reste en veille (saisie brute) tant que vous n’avez pas validé vos réglages ci-dessous. Choisissez votre genre d’accord, votre clavier et votre niveau, puis cliquez sur « Terminer et activer ».</p>
+      </div>
+      <div class="setup-grid">
+        <label class="field-block">
+          <span data-i18n="genderLabel">Votre genre, pour l'accord</span>
+          <select id="setupGender">
+            <option value="unspecified" data-i18n="genderUnspecified">Non précisé (formes masculines par défaut)</option>
+            <option value="masculine" data-i18n="genderMasculine">Masculin</option>
+            <option value="feminine" data-i18n="genderFeminine">Féminin</option>
+          </select>
+        </label>
+        <label class="field-block">
+          <span data-i18n="layoutLabel">Disposition du clavier</span>
+          <select id="setupLayout">
+            <option value="system" data-i18n="layoutSys">Clavier actuel du système (par défaut)</option>
+            <option value="us" data-i18n="layoutUS">QWERTY (US)</option>
+            <option value="french" data-i18n="layoutFR">AZERTY (Français — Mac)</option>
+            <option value="french-pc" data-i18n="layoutFRPC">AZERTY (Français — PC)</option>
+            <option value="swiss-french" data-i18n="layoutCH">QWERTZ (Suisse)</option>
+            <option value="canadian-french" data-i18n="layoutCA">QWERTY (Canada)</option>
+          </select>
+        </label>
+        <label class="field-block">
+          <span data-i18n="levelLabel">Niveau de français</span>
+          <select id="setupLevel">
+            <option value="A1">A1</option>
+            <option value="A2">A2</option>
+            <option value="B1" selected>B1</option>
+            <option value="B2">B2</option>
+            <option value="C1">C1</option>
+          </select>
+        </label>
+      </div>
+      <div class="setup-actions">
+        <button id="completeSetupButton" type="button" class="primary-button" data-i18n="setupCompleteBtn">Terminer et activer Plume Française</button>
+      </div>
+    </section>
+
     <section aria-labelledby="usage-title">
       <div>
         <h2 id="usage-title" data-i18n="usageTitle">Mode d'emploi</h2>
         <p data-i18n="usageIntro">Commencez à taper après avoir sélectionné Plume Française dans le menu de saisie. La fenêtre des candidats se met à jour au fur et à mesure.</p>
       </div>
       <ul class="usage-list">
-        <li data-i18n-html="usageSpace"><strong>Espace</strong> — complète automatiquement les accents, élisions et accords reconnus (sans déformer les mots inconnus ou anglais), ou valide le candidat choisi.</li>
-        <li data-i18n-html="usageReturn"><strong>Retour</strong> — insère le texte exactement tel qu'il a été tapé et laisse la touche Retour agir normalement (sauf si vous avez sélectionné un candidat aux flèches ou une recherche <code>?mot</code>).</li>
-        <li data-i18n-html="usageArrows"><strong>&uarr; / &darr;</strong> puis <strong>1&ndash;9</strong> — appuyez sur &uarr;/&darr; pour afficher les numéros 1–9 et choisir un candidat (sinon les chiffres tapent normalement).</li>
+        <li data-i18n-html="usageSpace"><strong>Espace</strong> — valide automatiquement le premier candidat (<code>1</code>) mis en surbrillance.</li>
+        <li data-i18n-html="usageReturn"><strong>Retour</strong> — valide automatiquement le premier candidat (<code>1</code>) sans espace ni saut de ligne (sauf pour <code>?</code> seul ou le texte technique).</li>
+        <li data-i18n-html="usageArrows"><strong>1&ndash;9</strong> / <strong>&uarr; / &darr;</strong> — appuyez directement sur 1–9 pour choisir le candidat numéroté, ou sur &uarr;/&darr; / ◀▶ pour parcourir les pages.</li>
         <li data-i18n-html="usageTab"><strong>Tab</strong> — accepter une suggestion grammaticale (<code>Tab ⇥ ...</code>) lorsqu'elle apparaît.</li>
         <li data-i18n-html="usageUndo"><strong>Retour arrière (⌫)</strong> — annule la dernière correction automatique en une touche (protège le mot après 2 annulations).</li>
         <li data-i18n-html="usageEsc"><strong>Échap</strong> — annuler uniquement la composition en cours.</li>
@@ -57,8 +98,8 @@
       <label class="toggle">
         <input id="commitWordWithSpace" type="checkbox">
         <span>
-          <strong data-i18n="spaceToggleTitle">Valider le mot avec Espace</strong>
-          <small data-i18n="spaceToggleDesc">Ajoute un espace après avoir validé le mot actuel avec Espace ou une touche 1–9.</small>
+          <strong data-i18n="spaceToggleTitle">Ajouter un espace après validation</strong>
+          <small data-i18n="spaceToggleDesc">Ajoute automatiquement un espace après la validation par Espace ou 1–9.</small>
         </span>
       </label>
       <label class="toggle">

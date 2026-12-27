@@ -2,6 +2,8 @@
 #import "WebServer.h"
 #import <XCTest/XCTest.h>
 
+extern NSUserDefaults *preference;
+
 @interface WebServer (UpdateTest)
 @property(atomic, strong) NSURLSessionConfiguration *updateSessionConfiguration;
 @end
@@ -92,6 +94,44 @@ static NSError *stubError;
     XCTAssertNotNil(json[@"commitWordWithSpace"]);
     XCTAssertNotNil(json[@"learnerMode"]);
     XCTAssertNotNil(json[@"keyboardLayout"]);
+    XCTAssertNotNil(json[@"hasCompletedInitialSetup"]);
+}
+
+- (void)testSetupCompleteEndpointRequiresTrustedOriginAndPersistsSettings {
+    NSInteger status = 0;
+    NSDictionary *json = nil;
+    [preference setBool:NO forKey:@"hasCompletedInitialSetup"];
+    @try {
+        [self performRequest:[self requestWithPath:@"/setup/complete"
+                                            method:@"POST"
+                                            origin:@"https://evil.example"
+                                              body:@{ @"genderAgreement" : @"feminine" }]
+                  statusCode:&status
+                        json:&json];
+        XCTAssertEqual(status, 403);
+        XCTAssertFalse([preference boolForKey:@"hasCompletedInitialSetup"]);
+
+        [self performRequest:[self requestWithPath:@"/setup/complete"
+                                            method:@"POST"
+                                            origin:[self trustedOrigin]
+                                              body:@{
+                                                  @"genderAgreement" : @"feminine",
+                                                  @"keyboardLayout" : @"swiss-french",
+                                                  @"profile" : @{ @"frenchLevel" : @"B2" },
+                                              }]
+                  statusCode:&status
+                        json:&json];
+        XCTAssertEqual(status, 200);
+        XCTAssertEqualObjects(json[@"hasCompletedInitialSetup"], @YES);
+        XCTAssertEqualObjects(json[@"genderAgreement"], @"feminine");
+        XCTAssertEqualObjects(json[@"keyboardLayout"], @"swiss-french");
+        XCTAssertTrue([preference boolForKey:@"hasCompletedInitialSetup"]);
+        XCTAssertEqualObjects([[ConversionEngine sharedEngine] userProfile][@"frenchLevel"], @"B2");
+    } @finally {
+        [preference setBool:YES forKey:@"hasCompletedInitialSetup"];
+        [preference setObject:@"unspecified" forKey:@"genderAgreement"];
+        [preference setObject:@"us" forKey:@"keyboardLayout"];
+    }
 }
 
 - (void)testPostPreferenceWithMatchingOriginUpdatesSettings {

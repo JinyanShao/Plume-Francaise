@@ -102,6 +102,9 @@ cp "${SCRIPT_DIR}/PlumeFrancaise.png" "${OUTPUT_APP}/Contents/Resources/"
 cp "${SCRIPT_DIR}/PlumeFrancaise.tiff" "${OUTPUT_APP}/Contents/Resources/"
 cp "${SCRIPT_DIR}/dictionary/french.sqlite3" "${OUTPUT_APP}/Contents/Resources/"
 ditto "${SCRIPT_DIR}/web" "${OUTPUT_APP}/Contents/Resources/web"
+if command -v ibtool >/dev/null 2>&1; then
+  ibtool --errors --warnings --notices --output-format human-readable-text --compile "${OUTPUT_APP}/Contents/Resources/PreferencesMenu.nib" "${SCRIPT_DIR}/PreferencesMenu.xib" || true
+fi
 codesign --force --deep --sign - "${OUTPUT_APP}"
 
 echo "Built ${OUTPUT_APP} ($(lipo -archs "${OUTPUT_APP}/Contents/MacOS/PlumeFrancaise"))"

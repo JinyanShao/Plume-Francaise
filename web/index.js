@@ -12,6 +12,11 @@ const checkUpdateButton = document.querySelector("#checkUpdateButton");
 const updateStatus = document.querySelector("#updateStatus");
 const resetLearningButton = document.querySelector("#resetLearningButton");
 const resetLearningStatus = document.querySelector("#resetLearningStatus");
+const setupBannerEl = document.getElementById("setupBanner");
+const setupGenderEl = document.getElementById("setupGender");
+const setupLayoutEl = document.getElementById("setupLayout");
+const setupLevelEl = document.getElementById("setupLevel");
+const completeSetupButtonEl = document.getElementById("completeSetupButton");
 const langButtons = document.querySelectorAll(".lang-btn");
 
 const I18N = {
@@ -20,9 +25,9 @@ const I18N = {
     pageTitle: "Préférences",
     usageTitle: "Mode d'emploi",
     usageIntro: "Commencez à taper après avoir sélectionné Plume Française dans le menu de saisie. La fenêtre des candidats se met à jour au fur et à mesure.",
-    usageSpace: "<strong>Espace</strong> — complète automatiquement les accents, élisions et accords reconnus (sans déformer les mots inconnus ou anglais), ou valide le candidat choisi.",
-    usageReturn: "<strong>Retour</strong> — insère le texte exactement tel qu'il a été tapé et laisse la touche Retour agir normalement (sauf si vous avez sélectionné un candidat aux flèches ou une recherche <code>?mot</code>).",
-    usageArrows: "<strong>&uarr; / &darr;</strong> puis <strong>1&ndash;9</strong> — appuyez sur &uarr;/&darr; pour afficher les numéros 1–9 et choisir un candidat (sinon les chiffres tapent normalement).",
+    usageSpace: "<strong>Espace</strong> — valide automatiquement le premier candidat (<code>1</code>) mis en surbrillance.",
+    usageReturn: "<strong>Retour</strong> — valide automatiquement le premier candidat (<code>1</code>) sans espace ni saut de ligne (sauf pour <code>?</code> seul ou le texte technique).",
+    usageArrows: "<strong>1&ndash;9</strong> / <strong>&uarr; / &darr;</strong> — appuyez directement sur 1–9 pour choisir le candidat numéroté, ou sur &uarr;/&darr; / ◀▶ pour parcourir les pages.",
     usageTab: "<strong>Tab</strong> — accepter une suggestion grammaticale (<code>Tab ⇥ ...</code>) lorsqu'elle apparaît.",
     usageUndo: "<strong>Retour arrière (⌫)</strong> — annule la dernière correction automatique en une touche (protège le mot après 2 annulations).",
     usageEsc: "<strong>Échap</strong> — annuler uniquement la composition en cours.",
@@ -37,8 +42,8 @@ const I18N = {
     layoutCH: "QWERTZ (Suisse)",
     layoutCA: "QWERTY (Canada)",
     layoutSys: "Clavier actuel du système (par défaut)",
-    spaceToggleTitle: "Valider le mot avec Espace",
-    spaceToggleDesc: "Ajoute un espace après avoir validé le mot actuel avec Espace ou une touche 1–9.",
+    spaceToggleTitle: "Ajouter un espace après validation",
+    spaceToggleDesc: "Ajoute automatiquement un espace après la validation par Espace ou 1–9.",
     learnerToggleTitle: "Mode d'aide (Apprenant)",
     learnerToggleDesc: "Active la conjugaison directe depuis l'infinitif (<code>je vouloir</code> &rarr; <code>veux</code> / <code>voudrais</code>), le sauvetage phonétique, la correction automatique de l'article selon le genre (<code>la probleme</code> &rarr; <code>le problème</code>), les étiquettes grammaticales et les abréviations courantes (<code>cdlt</code>, <code>cad</code>, <code>qqc</code>).",
     grammarTitle: "Grammaire",
@@ -120,15 +125,19 @@ const I18N = {
     reqFailed: (s) => `Échec de la requête : ${s}`,
     updateErr: (m) => `Impossible de vérifier les mises à jour : ${m}`,
     resetErr: (m) => `Échec de la réinitialisation : ${m}`,
+    setupTitle: "Configuration initiale requise",
+    setupIntro: "Plume Française reste en veille (saisie brute) tant que vous n’avez pas validé vos réglages ci-dessous. Choisissez votre genre d’accord, votre clavier et votre niveau, puis cliquez sur « Terminer et activer ».",
+    setupCompleteBtn: "Terminer et activer Plume Française",
+    setupDone: "Plume Française est configuré et actif ! Vous pouvez commencer à écrire.",
   },
   en: {
     docTitle: "Plume Française Preferences",
     pageTitle: "Preferences",
     usageTitle: "Quick Guide",
     usageIntro: "Start typing after selecting Plume Française from the input menu. The candidate window updates as you type.",
-    usageSpace: "<strong>Space</strong> — automatically restores recognized French accents, elisions, and agreements (leaving English and unknown words untouched), or commits the selected candidate.",
-    usageReturn: "<strong>Return</strong> — inserts raw text and passes Return through for newlines/sending (unless you navigated candidates with arrow keys or confirmed a <code>?word</code> lookup).",
-    usageArrows: "<strong>&uarr; / &darr;</strong> then <strong>1&ndash;9</strong> — press &uarr;/&darr; to show 1–9 badges and pick a candidate (otherwise digits type normally).",
+    usageSpace: "<strong>Space</strong> — automatically commits the highlighted first candidate (<code>1</code>).",
+    usageReturn: "<strong>Return</strong> — automatically commits the first candidate (<code>1</code>) without a trailing space or newline (except standalone <code>?</code> or technical text).",
+    usageArrows: "<strong>1&ndash;9</strong> / <strong>&uarr; / &darr;</strong> — press 1–9 directly to pick a numbered candidate, or &uarr;/&darr; / ◀▶ to browse pages.",
     usageTab: "<strong>Tab</strong> — accept a grammar suggestion (<code>Tab ⇥ ...</code>) when shown.",
     usageUndo: "<strong>Backspace (⌫)</strong> — atomically undo the last auto-correction (protects the word after 2 reverts).",
     usageEsc: "<strong>Esc</strong> — cancel only the current composition.",
@@ -143,7 +152,7 @@ const I18N = {
     layoutCH: "QWERTZ (Swiss)",
     layoutCA: "QWERTY (Canadian)",
     layoutSys: "Current system keyboard (default)",
-    spaceToggleTitle: "Commit word with Space",
+    spaceToggleTitle: "Append space after commit",
     spaceToggleDesc: "Appends a trailing space after committing a word with Space or 1–9.",
     learnerToggleTitle: "Learner Assistant Mode",
     learnerToggleDesc: "Enables infinitive-to-conjugation coaching (<code>je vouloir</code> &rarr; <code>veux</code> / <code>voudrais</code>), phonetic rescue, retroactive article gender fixes (<code>la probleme</code> &rarr; <code>le problème</code>), grammar tags, and common shorthands (<code>cdlt</code>, <code>cad</code>, <code>qqc</code>).",
@@ -213,6 +222,9 @@ const I18N = {
     wcColType: "Type",
     wcColCount: "Count",
     wcEmpty: "No difficult words recorded yet.",
+    errTypeAccent: "Accent / Elision",
+    errTypeSpelling: "Spelling / Phonetic",
+    errTypeGrammar: "Grammar",
     updatesTitle: "Updates",
     updatesIntro: "Plume Française never makes background network requests. The button below queries GitHub for the latest release only.",
     checkUpdateBtn: "Check for updates",
@@ -226,6 +238,10 @@ const I18N = {
     reqFailed: (s) => `Request failed: ${s}`,
     updateErr: (m) => `Unable to check for updates: ${m}`,
     resetErr: (m) => `Reset failed: ${m}`,
+    setupTitle: "Initial setup required",
+    setupIntro: "Plume Française stays inactive (raw typing) until you confirm your settings below. Choose your gender agreement, keyboard layout, and French level, then click Finish & activate.",
+    setupCompleteBtn: "Finish setup & activate Plume Française",
+    setupDone: "Plume Française is configured and active! You can start typing.",
   },
 };
 
@@ -257,6 +273,8 @@ function applyLanguage(lang) {
   if (supTable) supTable.setAttribute("aria-label", dict.supTitle);
   const ledTable = document.getElementById("ledgerTable");
   if (ledTable) ledTable.setAttribute("aria-label", dict.wcTitle);
+  if (updateStatus) updateStatus.textContent = "";
+  if (resetLearningStatus) resetLearningStatus.textContent = "";
 }
 
 for (const btn of langButtons) {
@@ -335,12 +353,19 @@ function renderSubstitutions(substitutions) {
   }
 }
 
-async function loadPreference() {
-  const preference = await requestJSON("/preference");
-  commitWordWithSpace.checked = Boolean(preference.commitWordWithSpace);
-  learnerMode.checked = preference.learnerMode !== undefined ? Boolean(preference.learnerMode) : true;
-  genderAgreement.value = preference.genderAgreement || "unspecified";
-  keyboardLayout.value = preference.keyboardLayout || "system";
+async function loadPreference(preference) {
+  const pref = preference || (await requestJSON("/preference"));
+  commitWordWithSpace.checked = pref.commitWordWithSpace !== undefined ? Boolean(pref.commitWordWithSpace) : true;
+  learnerMode.checked = pref.learnerMode !== undefined ? Boolean(pref.learnerMode) : true;
+  genderAgreement.value = pref.genderAgreement || "unspecified";
+  keyboardLayout.value = pref.keyboardLayout || "system";
+  if (setupGenderEl) setupGenderEl.value = genderAgreement.value;
+  if (setupLayoutEl) setupLayoutEl.value = keyboardLayout.value;
+  if (assistivePausedEl) assistivePausedEl.checked = Boolean(pref.assistivePaused);
+  if (learningLedgerEnabledEl) learningLedgerEnabledEl.checked = pref.learningLedgerEnabled !== false;
+  const setupParam = new URLSearchParams(window.location.search).get("setup") === "1";
+  const needsSetup = pref.hasCompletedInitialSetup === false || (pref.hasCompletedInitialSetup === undefined && setupParam);
+  if (setupBannerEl) setupBannerEl.hidden = !needsSetup;
 }
 
 async function savePreference() {
@@ -434,7 +459,7 @@ resetLearningButton.addEventListener("click", async () => {
   }
 });
 
-Promise.all([loadPreference(), loadSubstitutions()]).catch((error) => {
+loadSubstitutions().catch((error) => {
   setStatus(error.message);
 });
 
@@ -472,11 +497,13 @@ async function loadPhase2And3State(includePreference = true) {
     const ledger = includePreference ? results[3] : results[2];
 
     if (pref) {
-      if (assistivePausedEl) assistivePausedEl.checked = Boolean(pref.assistivePaused);
-      if (learningLedgerEnabledEl) learningLedgerEnabledEl.checked = pref.learningLedgerEnabled !== false;
+      await loadPreference(pref);
     }
     if (profileNativeLangEl && profile.nativeLanguage) profileNativeLangEl.value = profile.nativeLanguage;
-    if (profileFrenchLevelEl && profile.frenchLevel) profileFrenchLevelEl.value = profile.frenchLevel;
+    if (profileFrenchLevelEl && profile.frenchLevel) {
+      profileFrenchLevelEl.value = profile.frenchLevel;
+      if (setupLevelEl) setupLevelEl.value = profile.frenchLevel;
+    }
     if (profileRegionEl && profile.region) profileRegionEl.value = profile.region;
     if (profileDomainEl && profile.domain) profileDomainEl.value = profile.domain;
     if (profileStyleEl && profile.style) profileStyleEl.value = profile.style;
@@ -519,7 +546,13 @@ async function loadPhase2And3State(includePreference = true) {
       ledgerStatusEl.textContent = I18N[currentLang]?.wcCount ? I18N[currentLang].wcCount(count) : `${count}`;
     }
     if (ledgerBodyEl && ledgerEmptyEl) {
-      const entries = (ledger.items || []).slice(0, 30);
+      const entries = ledger.items || [];
+      const dict = I18N[currentLang] || I18N.fr;
+      const errorTypeLabels = {
+        accent_or_elision: dict.errTypeAccent || "Accent / Élision",
+        phonetic_or_spelling: dict.errTypeSpelling || "Orthographe / Phonétique",
+        grammar: dict.errTypeGrammar || "Grammaire",
+      };
       ledgerBodyEl.replaceChildren();
       ledgerEmptyEl.hidden = entries.length > 0;
       for (const entry of entries) {
@@ -530,7 +563,7 @@ async function loadPhase2And3State(includePreference = true) {
         const tdCount = document.createElement("td");
         tdRaw.textContent = entry.raw || "";
         tdCorr.textContent = entry.corrected || "";
-        tdType.textContent = entry.errorType || "";
+        tdType.textContent = errorTypeLabels[entry.errorType] || entry.errorType || "";
         tdCount.textContent = String(entry.count || 1);
         tr.append(tdRaw, tdCorr, tdType, tdCount);
         ledgerBodyEl.append(tr);
@@ -630,6 +663,73 @@ if (clearLedgerButtonEl) {
       setStatus(error.message);
     } finally {
       clearLedgerButtonEl.disabled = false;
+    }
+  });
+}
+
+if (setupGenderEl) {
+  setupGenderEl.addEventListener("change", () => {
+    genderAgreement.value = setupGenderEl.value;
+  });
+}
+if (setupLayoutEl) {
+  setupLayoutEl.addEventListener("change", () => {
+    keyboardLayout.value = setupLayoutEl.value;
+  });
+}
+if (setupLevelEl) {
+  setupLevelEl.addEventListener("change", () => {
+    if (profileFrenchLevelEl) profileFrenchLevelEl.value = setupLevelEl.value;
+  });
+}
+genderAgreement.addEventListener("change", () => {
+  if (setupGenderEl) setupGenderEl.value = genderAgreement.value;
+});
+keyboardLayout.addEventListener("change", () => {
+  if (setupLayoutEl) setupLayoutEl.value = keyboardLayout.value;
+});
+if (profileFrenchLevelEl) {
+  profileFrenchLevelEl.addEventListener("change", () => {
+    if (setupLevelEl) setupLevelEl.value = profileFrenchLevelEl.value;
+  });
+}
+if (completeSetupButtonEl) {
+  completeSetupButtonEl.addEventListener("click", async () => {
+    completeSetupButtonEl.disabled = true;
+    try {
+      const genderVal = setupGenderEl?.value || genderAgreement.value || "unspecified";
+      const layoutVal = setupLayoutEl?.value || keyboardLayout.value || "system";
+      const levelVal = setupLevelEl?.value || profileFrenchLevelEl?.value || "B1";
+      genderAgreement.value = genderVal;
+      keyboardLayout.value = layoutVal;
+      if (profileFrenchLevelEl) profileFrenchLevelEl.value = levelVal;
+      const updated = await requestJSON("/setup/complete", {
+        method: "POST",
+        body: JSON.stringify({
+          commitWordWithSpace: commitWordWithSpace.checked,
+          learnerMode: learnerMode.checked,
+          learningLedgerEnabled: learningLedgerEnabledEl ? learningLedgerEnabledEl.checked : true,
+          genderAgreement: genderVal,
+          keyboardLayout: layoutVal,
+          profile: {
+            nativeLanguage: profileNativeLangEl?.value || "zh-CN",
+            frenchLevel: levelVal,
+            region: profileRegionEl?.value || "ch-romand",
+            domain: profileDomainEl?.value || "general",
+            style: profileStyleEl?.value || "natural",
+          },
+        }),
+      });
+      await loadPreference(updated);
+      if (setupBannerEl) setupBannerEl.hidden = true;
+      if (window.location.search.includes("setup=1")) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+      setStatus(I18N[currentLang]?.setupDone || "Plume Française is active!");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      completeSetupButtonEl.disabled = false;
     }
   });
 }

@@ -70,6 +70,7 @@ int main(int argc, const char *argv[]) {
             @"genderAgreement" : @"unspecified",
             @"keyboardLayout" : @"us",
             @"learnerMode" : @YES,
+            @"hasCompletedInitialSetup" : @YES,
         }];
 
         engine = [ConversionEngine sharedEngine];

@@ -55,6 +55,47 @@ header {
   color: #fff;
 }
 
+.setup-banner {
+  border: 2px solid #315fbd;
+  background: #f5f8ff;
+}
+
+.setup-banner h2 {
+  color: #1e429f;
+}
+
+.setup-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+.setup-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.primary-button {
+  background: #315fbd;
+  color: #fff;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 18px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.primary-button:hover {
+  background: #254a96;
+}
+
+.primary-button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 header img {
   width: 64px;
   height: 64px;
