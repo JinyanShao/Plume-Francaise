@@ -5,6 +5,8 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")"; pwd)
 arch=$(uname -m)
 
+python3 "${SCRIPT_DIR}/Tests/verify_xcode_project.py"
+
 if [ -z "${DEVELOPER_DIR:-}" ] && [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
   export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 fi
@@ -25,6 +27,11 @@ if xcodebuild -version >/dev/null 2>&1; then
 fi
 
 echo "Xcode.app not found; compiling and running isolated XCTest suite via Apple Command Line Tools..."
+if [ ! -d "${SCRIPT_DIR}/Pods/FMDB/src/fmdb" ] || [ ! -d "${SCRIPT_DIR}/Pods/GCDWebServer/GCDWebServer/Core" ]; then
+  echo "Error: CocoaPods dependencies are missing under ${SCRIPT_DIR}/Pods." >&2
+  echo "Run 'pod install' first, then re-run 'bash unit-tests.sh'." >&2
+  exit 1
+fi
 SDK_PATH=$(xcrun --sdk macosx --show-sdk-path)
 TEST_BUILD_DIR=$(mktemp -d /tmp/plume-clt-tests.XXXXXX)
 trap 'rm -rf "${TEST_BUILD_DIR}"' EXIT

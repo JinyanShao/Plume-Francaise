@@ -1,24 +1,22 @@
-platform :osx, '13.5.2'
+platform :osx, '13.5'
 
 use_frameworks!
 
 target 'PlumeFrancaise' do
-    pod 'FMDB'
-    pod "GCDWebServer", "~> 3.0"
-    pod 'MDCDamerauLevenshtein', :git => 'https://github.com/modocache/MDCDamerauLevenshtein.git', :branch => 'master'
+  pod 'FMDB'
+  pod 'GCDWebServer', '~> 3.0'
 end
 
 target 'Tests' do
   pod 'FMDB'
-  pod 'MDCDamerauLevenshtein', :git => 'https://github.com/modocache/MDCDamerauLevenshtein.git', :branch => 'master'
 end
 
 post_install do |installer|
   installer.generated_projects.each do |project|
     project.targets.each do |target|
-        target.build_configurations.each do |config|
-            config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '13.5'
-         end
+      target.build_configurations.each do |config|
+        config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '13.5'
+      end
     end
   end
 end

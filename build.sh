@@ -20,6 +20,7 @@ if xcodebuild -version >/dev/null 2>&1; then
     -scheme PlumeFrancaise \
     -destination "generic/platform=macOS,name=Any Mac" \
     -configuration "Release" \
+    MACOSX_DEPLOYMENT_TARGET=13.5 \
     CONFIGURATION_BUILD_DIR=/tmp/PlumeFrancaise/build/release \
     BUILD_LIBRARY_FOR_DISTRIBUTION=YES
   if [ "${OUTPUT_APP}" != "/tmp/PlumeFrancaise/build/release/PlumeFrancaise.app" ]; then
@@ -31,6 +32,11 @@ if xcodebuild -version >/dev/null 2>&1; then
 fi
 
 echo "Xcode.app not found; building Universal app bundle directly with Apple Command Line Tools..."
+if [ ! -d "${SCRIPT_DIR}/Pods/FMDB/src/fmdb" ] || [ ! -d "${SCRIPT_DIR}/Pods/GCDWebServer/GCDWebServer/Core" ]; then
+  echo "Error: CocoaPods dependencies are missing under ${SCRIPT_DIR}/Pods." >&2
+  echo "Run 'pod install' first, then re-run 'bash build.sh'." >&2
+  exit 1
+fi
 SDK_PATH=$(xcrun --sdk macosx --show-sdk-path)
 OBJ_DIR=$(mktemp -d /tmp/plume-clt-objs.XXXXXX)
 trap 'rm -rf "${OBJ_DIR}"' EXIT
