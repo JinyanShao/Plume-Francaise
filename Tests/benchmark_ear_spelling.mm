@@ -127,21 +127,63 @@ static void RunEval(ConversionEngine *engine, NSString *tsvPath, NSString *label
     printf("\n");
 }
 
+static NSString *ResolveProjectRoot(int argc, const char *argv[]) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+    if (argc > 1 && argv[1][0] != '\0') {
+        [candidates addObject:[NSString stringWithUTF8String:argv[1]]];
+    }
+    NSString *envRoot = NSProcessInfo.processInfo.environment[@"PLUME_PROJECT_ROOT"];
+    if (envRoot.length > 0) {
+        [candidates addObject:envRoot];
+    }
+    NSString *sourceDir = [[NSString stringWithUTF8String:__FILE__] stringByDeletingLastPathComponent];
+    NSString *repoFromSource = [sourceDir stringByDeletingLastPathComponent];
+    if (repoFromSource.length > 0) {
+        [candidates addObject:repoFromSource];
+    }
+    [candidates addObject:fm.currentDirectoryPath];
+
+    for (NSString *candidate in candidates) {
+        NSString *probe = [candidate stringByAppendingPathComponent:@"dictionary/french.sqlite3"];
+        if ([fm fileExistsAtPath:probe]) {
+            return candidate;
+        }
+    }
+    return nil;
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        preference = [[NSUserDefaults alloc] initWithSuiteName:@"com.plume.benchmark.eval"];
+        NSString *suiteName = [NSString stringWithFormat:@"com.plume.benchmark.eval.%d",
+                                                         NSProcessInfo.processInfo.processIdentifier];
+        preference = [[NSUserDefaults alloc] initWithSuiteName:suiteName];
+        [preference removePersistentDomainForName:suiteName];
         [preference setBool:YES forKey:@"learnerMode"];
-        [preference synchronize];
 
-        NSString *root = @"/Users/jinyanshao/Developer/Plume-Francaise-source";
+        NSString *root = ResolveProjectRoot(argc, argv);
+        if (root.length == 0) {
+            fprintf(stderr, "Unable to locate repository root containing dictionary/french.sqlite3.\n"
+                            "Pass the repository path as the first argument or set PLUME_PROJECT_ROOT.\n");
+            [preference removePersistentDomainForName:suiteName];
+            return 1;
+        }
+
         NSString *dbPath = [root stringByAppendingPathComponent:@"dictionary/french.sqlite3"];
-        NSString *subDbPath = @"/tmp/plume_bench_sub.sqlite3";
-        [[NSFileManager defaultManager] removeItemAtPath:subDbPath error:nil];
+        NSString *tempDir = [NSTemporaryDirectory()
+            stringByAppendingPathComponent:[NSString stringWithFormat:@"plume-bench-%d-%@",
+                                                                      NSProcessInfo.processInfo.processIdentifier,
+                                                                      [NSUUID UUID].UUIDString]];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        [fm createDirectoryAtPath:tempDir withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *subDbPath = [tempDir stringByAppendingPathComponent:@"substitutions.sqlite3"];
 
         ConversionEngine *engine = [[ConversionEngine alloc] initWithFrenchDatabasePath:dbPath
                                                                substitutionDatabasePath:subDbPath];
         if (!engine) {
             fprintf(stderr, "Failed to init ConversionEngine\n");
+            [fm removeItemAtPath:tempDir error:nil];
+            [preference removePersistentDomainForName:suiteName];
             return 1;
         }
 
@@ -153,7 +195,8 @@ int main(int argc, const char *argv[]) {
         RunEval(engine, [root stringByAppendingPathComponent:@"Tests/benchmarks/unseen_v2_final.tsv"], @"Unseen V2 Final 70", NO);
         RunEval(engine, [root stringByAppendingPathComponent:@"Tests/benchmarks/normal_french_interference.tsv"], @"Normal & Tech Interference", YES);
 
-        [[NSFileManager defaultManager] removeItemAtPath:subDbPath error:nil];
+        [fm removeItemAtPath:tempDir error:nil];
+        [preference removePersistentDomainForName:suiteName];
     }
     return 0;
 }
