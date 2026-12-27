@@ -4036,7 +4036,7 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         return;
     [_subDbQueue inDatabase:^(FMDatabase *db) {
         if (![db executeUpdate:@"INSERT OR REPLACE INTO substitutions (key, value) VALUES (?, ?)", normalizedKey, trimmedValue])
-            NSLog(@"[PlumeFrancaise] Failed to save substitution for %@: %@", normalizedKey, db.lastError);
+            NSLog(@"[PlumeFrancaise] Failed to save substitution: %@", db.lastError);
         NSMutableDictionary *subs = [NSMutableDictionary dictionary];
         FMResultSet *res = [db executeQuery:@"SELECT key, value FROM substitutions"];
         while ([res next]) {
@@ -4059,7 +4059,7 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         return;
     [_subDbQueue inDatabase:^(FMDatabase *db) {
         if (![db executeUpdate:@"DELETE FROM substitutions WHERE key = ?", normalizedKey])
-            NSLog(@"[PlumeFrancaise] Failed to remove substitution for %@: %@", normalizedKey, db.lastError);
+            NSLog(@"[PlumeFrancaise] Failed to remove substitution: %@", db.lastError);
         NSMutableDictionary *subs = [NSMutableDictionary dictionary];
         FMResultSet *res = [db executeQuery:@"SELECT key, value FROM substitutions"];
         while ([res next]) {
@@ -4106,7 +4106,7 @@ typedef NS_ENUM(NSInteger, PlumeVerbSlot) {
         if (![db executeUpdate:@"INSERT INTO word_selections (normalized_input, word, count) VALUES (?, ?, 1) "
                                @"ON CONFLICT(normalized_input, word) DO UPDATE SET count = count + 1",
                                normalizedInput, storedWord])
-            NSLog(@"[PlumeFrancaise] Failed to record word selection for %@: %@", normalizedInput, db.lastError);
+            NSLog(@"[PlumeFrancaise] Failed to record word selection: %@", db.lastError);
     }];
 }
 

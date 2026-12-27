@@ -71,9 +71,10 @@ Sélectionnez l’icône de saisie dans la barre des menus, puis choisissez
 ## Mise à jour
 
 La page de préférences (accessible depuis le menu de la méthode de saisie)
-propose un bouton « Check for updates » qui indique si une nouvelle version est
-disponible sur GitHub. C’est la seule requête réseau que l’application effectue,
-et uniquement lorsque vous cliquez sur ce bouton.
+propose un bouton « Vérifier les mises à jour » (« Check for updates » en
+anglais) qui indique si une nouvelle version est disponible sur GitHub. C’est
+la seule requête réseau que l’application effectue, et uniquement lorsque vous
+cliquez sur ce bouton.
 
 Pour installer une nouvelle version : quittez les applications dans lesquelles
 la méthode de saisie est active, remplacez l’ancienne application dans
@@ -85,8 +86,16 @@ la méthode de saisie est active, remplacez l’ancienne application dans
 Retirez d’abord la source d’entrée dans les Réglages Système, puis placez
 `/Library/Input Methods/Plume-Francaise.app` (ou `~/Library/Input Methods/Plume-Francaise.app`
 selon votre mode d’installation) dans la Corbeille.
-Les substitutions personnelles se trouvent dans :
+Les données locales (substitutions personnelles, historique d’apprentissage,
+mots protégés, profil linguistique et journal des mots difficiles) se trouvent
+dans :
 
 ```text
 ~/Library/Application Support/PlumeFrancaise
+```
+
+Les préférences macOS associées peuvent être supprimées avec :
+
+```sh
+defaults delete github.jinyanshao.inputmethod.PlumeFrancaise
 ```
