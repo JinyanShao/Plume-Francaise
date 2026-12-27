@@ -59,6 +59,17 @@ curated project entries in `dictionary/` together with derived data from the
 following third-party linguistic resources. Each resource retains its original
 upstream license.
 
+### Base vocabulary and frequencies — provenance pending
+
+The [database builder](dictionary/build_french_database.py) populates
+`french_words` from `french_words_data.json` and
+`french_normalized_to_accented.json`. The repository does not identify
+the original sources or redistribution terms for those inputs. The notices
+below cover specific enrichment steps and do not establish permission to
+redistribute the base vocabulary. Before a new dictionary release, record
+the source, version and applicable terms for each input or rebuild this
+table from documented sources.
+
 ### Morphalou 3.1
 
 - Maintainer: ATILF/CNRS
